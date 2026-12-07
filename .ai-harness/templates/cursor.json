@@ -3,12 +3,12 @@
   "hooks": {
     "beforeSubmitPrompt": [
       {
-        "command": "python3 hooks.py cursor"
+        "command": "python3 .ai-harness/hooks.py cursor"
       }
     ],
     "afterAgentResponse": [
       {
-        "command": "python3 hooks.py cursor"
+        "command": "python3 .ai-harness/hooks.py cursor"
       }
     ]
   }

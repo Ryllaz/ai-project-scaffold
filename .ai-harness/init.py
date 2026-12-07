@@ -7,7 +7,8 @@ import tempfile
 
 sys.dont_write_bytecode = True
 from harness import username
-from hooks import CLIENTS, install
+from connect import connected
+from hooks import CLIENTS
 
 SOURCE = Path(__file__).resolve().parent
 START, END = "<!-- role -->", "<!-- /role -->"
@@ -66,13 +67,12 @@ def main():
         staged_rules.write_text(rules, encoding="utf-8")
         install_agent_pointers(target if target == SOURCE else draft, Path(staging))
         if target == SOURCE:
-            create_local_config(target)
-            for client in CLIENTS:
-                install(target, client)
-            username(target, args.user, remember=True)
-            staged_rules.replace(target / "AGENTS.md")
+            with connected(project):
+                create_local_config(target)
+                username(target, args.user, remember=True)
+                staged_rules.replace(target / "AGENTS.md")
         else:
-            for name in ("init.py", "harness.py", "hooks.py", "GUIDE.md", ".gitignore", "config.example.yml"):
+            for name in ("init.py", "connect.py", "harness.py", "hooks.py", "GUIDE.md", ".gitignore", "config.example.yml"):
                 shutil.copyfile(SOURCE / name, draft / name)
             for folder in ("sessions", "artifacts", "outbox", "memory"):
                 placeholder = draft / "users" / "_template" / folder / ".gitkeep"
@@ -82,10 +82,13 @@ def main():
             profiles.mkdir(parents=True)
             (profiles / ".gitkeep").touch()
             create_local_config(draft)
+            (draft / "templates").mkdir()
             for client in CLIENTS:
-                install(draft, client)
+                name = Path("templates") / f"{client}.json"
+                shutil.copyfile(SOURCE / name, draft / name)
             username(draft, args.user, remember=True)
-            draft.rename(target)
+            with connected(project):
+                draft.rename(target)
     return target
 
 

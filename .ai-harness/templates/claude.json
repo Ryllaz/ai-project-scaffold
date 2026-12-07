@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 hooks.py codex"
+            "command": "python3 \"${CLAUDE_PROJECT_DIR:-.}/.ai-harness/hooks.py\" claude"
           }
         ]
       }
@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 hooks.py codex"
+            "command": "python3 \"${CLAUDE_PROJECT_DIR:-.}/.ai-harness/hooks.py\" claude"
           }
         ]
       }

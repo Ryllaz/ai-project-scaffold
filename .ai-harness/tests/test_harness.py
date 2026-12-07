@@ -142,7 +142,8 @@ class HarnessTest(unittest.TestCase):
     def test_root_workspace_and_in_place_init(self):
         clone = Path(self.tmp.name) / "root" / ".ai-harness"
         clone.mkdir(parents=True)
-        for name in ("init.py", "harness.py", "hooks.py", "GUIDE.md", ".gitignore", "AGENTS.md",
+        shutil.copytree(ROOT / "templates", clone / "templates")
+        for name in ("init.py", "connect.py", "harness.py", "hooks.py", "GUIDE.md", ".gitignore", "AGENTS.md",
                      "GEMINI.md", "CLAUDE.md", "config.example.yml"):
             shutil.copy2(ROOT / name, clone / name, follow_symlinks=False)
         # Recreate both entry points produced by previous scaffold versions.

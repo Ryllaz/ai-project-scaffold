@@ -37,7 +37,7 @@ The session ID is printed at startup. On macOS and Linux, press Ctrl-D to finish
 
 ### Native clients
 
-Open **the installed `.ai-harness/` folder** as the client workspace so its instruction files and project hooks can be discovered. When working from the enclosing project, use managed chat or explicitly point your client to `.ai-harness/AGENTS.md`. Enable or trust the project hooks when the client prompts, then start a new chat. The hooks run a local Python command on each delivered event. They associate the client's conversation ID with one Markdown file. A replay with the same event ID and text is recorded once.
+Open **the enclosing project root** as the client workspace. Its root instruction files reference `.ai-harness/AGENTS.md`. The hook paths in the table below are relative to that project root. Run `python3 .ai-harness/connect.py` from the project root to restore missing registrations. Enable or trust the project hooks when the client prompts, then start a new chat. The hooks run a local Python command on each delivered event. They associate the client's conversation ID with one Markdown file. A replay with the same event ID and text is recorded once.
 
 | Client | Recording mechanism |
 | --- | --- |

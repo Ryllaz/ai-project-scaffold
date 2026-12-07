@@ -1,21 +1,21 @@
 {
   "hooks": {
-    "UserPromptSubmit": [
+    "BeforeAgent": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PROJECT_DIR}/hooks.py\" claude"
+            "command": "python3 \"${GEMINI_PROJECT_DIR:-.}/.ai-harness/hooks.py\" gemini"
           }
         ]
       }
     ],
-    "Stop": [
+    "AfterAgent": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PROJECT_DIR}/hooks.py\" claude"
+            "command": "python3 \"${GEMINI_PROJECT_DIR:-.}/.ai-harness/hooks.py\" gemini"
           }
         ]
       }

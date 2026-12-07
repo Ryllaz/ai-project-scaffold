@@ -1,0 +1,24 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "while [ ! -f .ai-harness/hooks.py ] && [ \"$PWD\" != / ]; do cd .. || exit 1; done; exec python3 .ai-harness/hooks.py codex"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "while [ ! -f .ai-harness/hooks.py ] && [ \"$PWD\" != / ]; do cd .. || exit 1; done; exec python3 .ai-harness/hooks.py codex"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -2,9 +2,7 @@
 from hashlib import sha256
 import json
 import os
-from pathlib import Path
 import sys
-import tempfile
 
 sys.dont_write_bytecode = True
 from harness import (ROOT, append, capture_requested_memory, local_preferences, locked,
@@ -17,30 +15,6 @@ CLIENTS = {
     "gemini": (".gemini/settings.json", "BeforeAgent", "AfterAgent", "prompt_response"),
     "cursor": (".cursor/hooks.json", "beforeSubmitPrompt", "afterAgentResponse", "text"),
 }
-
-
-def install(root, client):
-    location, before, after, _ = CLIENTS[client]
-    path = root / location
-    path.parent.mkdir(exist_ok=True)
-    config = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    if client == "cursor":
-        config.setdefault("version", 1)
-    hooks = config.setdefault("hooks", {})
-    script = '"${CLAUDE_PROJECT_DIR}/hooks.py"' if client == "claude" else 'hooks.py'
-    command = {"command": f"python3 {script} {client}"}
-    handler = command if client == "cursor" else {"hooks": [{"type": "command", **command}]}
-    changed = False
-    for event in (before, after):
-        entries = hooks.setdefault(event, [])
-        if handler not in entries:
-            entries.append(handler)
-            changed = True
-    if changed:
-        with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as tmp:
-            json.dump(config, tmp, ensure_ascii=False, indent=2)
-            tmp.write("\n")
-        Path(tmp.name).replace(path)
 
 
 def capture(client, data):

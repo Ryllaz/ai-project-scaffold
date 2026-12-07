@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -19,7 +20,7 @@ class InstallTest(unittest.TestCase):
         self.workspace = self.project / ".ai-harness"
         self.archive = root / "template.tar.gz"
         with tarfile.open(self.archive, "w:gz") as archive:
-            for name in ("init.py", "hooks.py", "harness.py", "AGENTS.md", "GUIDE.md",
+            for name in ("init.py", "templates", "connect.py", "hooks.py", "harness.py", "AGENTS.md", "GUIDE.md",
                          ".gitignore", "config.example.yml"):
                 archive.add(ROOT / name, arcname=f"scaffold-main/.ai-harness/{name}")
             archive.add(ROOT.parent / "README.md", arcname="scaffold-main/README.md")
@@ -36,10 +37,12 @@ class InstallTest(unittest.TestCase):
     def test_installs_and_personalizes_without_git(self):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(list(self.project.iterdir()), [self.workspace])
+        self.assertFalse((self.project / "README.md").exists())
+        for name in ("AGENTS.md", "CLAUDE.md", "GEMINI.md"):
+            self.assertIn("./.ai-harness/AGENTS.md", (self.project / name).read_text())
         self.assertFalse((self.workspace / "README.md").exists())
         self.assertTrue((self.workspace / ".gitignore").is_file())
-        self.assertTrue((self.workspace / ".codex/hooks.json").is_file())
+        self.assertTrue((self.project / ".codex/hooks.json").is_file())
         self.assertIn("Music archivist", (self.workspace / "AGENTS.md").read_text())
         self.assertEqual((self.workspace / "config.yml").read_bytes(),
                          (self.workspace / "config.example.yml").read_bytes())
@@ -63,8 +66,8 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(pointer.read_text(), "gitdir: ../my-repo/worktrees/assistant\n")
 
     def test_preserves_existing_project_files(self):
-        files = ("README.md", "AGENTS.md", ".gitignore", ".env", "harness.py",
-                 "src/main.py", ".codex/hooks.json", "users/alex/notes.md")
+        files = ("README.md", ".gitignore", ".env", "harness.py",
+                 "src/main.py", "users/alex/notes.md")
         for name in files:
             path = self.project / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -73,8 +76,71 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         for name in files:
             self.assertEqual((self.project / name).read_bytes(), f"original {name}\r\n".encode())
-        self.assertEqual({p.name for p in self.project.iterdir()},
-                         {Path(name).parts[0] for name in files} | {".ai-harness"})
+        self.assertTrue(self.workspace.is_dir())
+
+    def test_connect_and_reconnect(self):
+        agents = self.project / "AGENTS.md"
+        original = b"# Existing project\r\nKeep my convention.\r\n"
+        agents.write_bytes(original)
+        codex = self.project / ".codex/hooks.json"
+        codex.parent.mkdir()
+        custom = {"hooks": [{"type": "command", "command": "echo existing"}]}
+        codex.write_text(json.dumps({"description": "custom", "hooks": {"Stop": [custom]}}))
+        self.assertEqual(self.install().returncode, 0)
+        self.assertTrue(agents.read_bytes().startswith(original))
+        self.assertEqual(agents.read_bytes().count(b"<!-- ai-harness -->"), 1)
+        config = json.loads(codex.read_text())
+        self.assertEqual(config["description"], "custom")
+        self.assertEqual(config["hooks"]["Stop"][0], custom)
+        self.assertEqual(len(config["hooks"]["Stop"]), 2)
+        files = {f: (f.read_bytes(), f.stat().st_mtime_ns) for f in self.project.rglob("*") if f.is_file()}
+        result = self.install(role="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for path, state in files.items():
+            self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), state)
+
+    def test_rejects_invalid_settings_before_installing(self):
+        settings = self.project / ".gemini/settings.json"
+        settings.parent.mkdir()
+        settings.write_bytes(b'{"hooks":{"AfterAgent":42}}')
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(".gemini/settings.json", result.stderr)
+        self.assertEqual(settings.read_bytes(), b'{"hooks":{"AfterAgent":42}}')
+        self.assertEqual(list(self.project.iterdir()), [settings.parent])
+
+    def test_connects_previous_layout_without_reinitializing(self):
+        self.workspace.mkdir()
+        for name in ("hooks.py", "init.py", "AGENTS.md", "config.yml"):
+            (self.workspace / name).write_text("existing contents")
+        result = self.install(role="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for path in self.workspace.iterdir():
+            self.assertEqual(path.read_text(), "existing contents")
+        for name in ("CLAUDE.md", "GEMINI.md"):
+            self.assertIn("@./.ai-harness/AGENTS.md", (self.project / name).read_text())
+
+    def test_keeps_customized_hook_inside_existing_group(self):
+        path = self.project / ".claude/settings.json"
+        path.parent.mkdir()
+        config = json.loads((ROOT / "templates/claude.json").read_text())
+        group = config["hooks"]["Stop"][0]["hooks"]
+        group[0]["timeout"] = 42
+        group.append({"type": "command", "command": "echo custom"})
+        path.write_text(json.dumps(config))
+        before = path.read_bytes()
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_existing_lowercase_instructions(self):
+        lower = self.project / "agents.md"
+        lower.write_text("Existing lowercase rules.")
+        self.assertEqual(self.install().returncode, 0)
+        self.assertTrue(lower.read_text().startswith("Existing lowercase rules."))
+        self.assertIn("./.ai-harness/AGENTS.md", lower.read_text())
+        canonical = self.project / "AGENTS.md"
+        if not lower.samefile(canonical):
+            self.assertIn("./agents.md", canonical.read_text())
 
     def test_reserved_directory_and_symlink_are_preserved(self):
         self.workspace.mkdir()

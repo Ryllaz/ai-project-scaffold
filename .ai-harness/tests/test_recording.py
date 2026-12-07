@@ -56,7 +56,7 @@ class RecordingTest(unittest.TestCase):
             ("cursor", ".cursor/hooks.json", "beforeSubmitPrompt", "afterAgentResponse", "text"),
         ):
             with self.subTest(client=client):
-                hooks = json.loads((self.root / config).read_text())["hooks"]
+                hooks = json.loads((self.root.parent / config).read_text())["hooks"]
                 for number in (1, 2):
                     for event, field, body in [(before, "prompt", "same message"), (after, reply_key, "reply")]:
                         match = hooks[event][0]
@@ -67,8 +67,10 @@ class RecordingTest(unittest.TestCase):
                         payload = {session_key: "chat", id_key: str(number),
                                    "hook_event_name": event, field: body}
                         for _ in range(2):
-                            result = subprocess.run(command, cwd=self.root, shell=True,
-                                                    env=dict(self.env, CLAUDE_PROJECT_DIR=str(self.root)),
+                            cwd = self.root if client == "codex" else self.root.parent
+                            result = subprocess.run(command, cwd=cwd, shell=True,
+                                                    env=dict(self.env, CLAUDE_PROJECT_DIR=str(self.root.parent),
+                                                             GEMINI_PROJECT_DIR=str(self.root.parent)),
                                                     input=json.dumps(payload), text=True, capture_output=True)
                             self.assertEqual(result.returncode, 0, result.stderr)
                             json.loads(result.stdout)
