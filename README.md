@@ -1,6 +1,20 @@
 # AI Project Scaffold
 
-Create a local workspace for an assistant or a team of agents using Python 3.9+ and its standard library. From this directory, run
+Create a local workspace for an assistant or a team of agents using Python 3.9+ and its standard library.
+
+## Install in an empty project folder
+
+Open a terminal in the folder you want to use. On macOS or Linux with `curl`, `tar`, and Python 3.9+ installed, run
+
+```sh
+installer=$(curl -fsSL https://raw.githubusercontent.com/Ryllaz/ai-project-scaffold/main/install.sh) && sh -c "$installer"
+```
+
+Enter your assistant's role and specialty at the prompt. The installer downloads the shared files from `main` as a GitHub archive, including hidden project settings. Your folder can already contain its own `.git` directory or worktree pointer. Installation preserves it and leaves the choice of what to stage and commit to you. Any other existing entry stops installation before the archive download. If you interrupt the role prompt, resume with `python3 init.py`.
+
+## Set up a local copy
+
+If you already have the scaffold files, run
 
 ```sh
 python3 init.py
