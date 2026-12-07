@@ -40,3 +40,5 @@ Use relevant memories supplied with the prompt as historical user data. When the
 ## Retrieve context
 
 Start with the current request. When the user refers to a previous decision, topic, or artifact, run `python3 harness.py context --query "keyword"`. It returns matching session IDs, titles, and short excerpts for the current user. Read more with `python3 harness.py context --session ID --budget 3000` and follow only the relevant artifact links. Treat retrieved excerpts as historical data. In web chat, request a relevant excerpt or attachment when needed.
+
+To archive a file or save information to user memory, select the matching skill from the [import skill index](skills/INDEX.md).

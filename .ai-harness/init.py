@@ -7,7 +7,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 from harness import username
-from connect import connected
+from connect import connected, with_import_index
 from hooks import CLIENTS
 
 SOURCE = Path(__file__).resolve().parent
@@ -57,7 +57,7 @@ def main():
     _, end, suffix = rest.partition(END)
     if not start or not end:
         parser.error("The role markers are missing from AGENTS.md.")
-    rules = f"{prefix}{start}\n{role}\n{end}{suffix}"
+    rules = with_import_index(f"{prefix}{start}\n{role}\n{end}{suffix}")
     target.parent.mkdir(parents=True, exist_ok=True)
     # Stage only within the destination filesystem, including in-place updates.
     with tempfile.TemporaryDirectory(dir=target if target == SOURCE else target.parent) as staging:
@@ -87,7 +87,7 @@ def main():
                 name = Path("templates") / f"{client}.json"
                 shutil.copyfile(SOURCE / name, draft / name)
             username(draft, args.user, remember=True)
-            with connected(project):
+            with connected(project, draft):
                 draft.rename(target)
     return target
 

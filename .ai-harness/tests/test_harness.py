@@ -143,6 +143,7 @@ class HarnessTest(unittest.TestCase):
         clone = Path(self.tmp.name) / "root" / ".ai-harness"
         clone.mkdir(parents=True)
         shutil.copytree(ROOT / "templates", clone / "templates")
+        shutil.copytree(ROOT / "skills", clone / "skills")
         for name in ("init.py", "connect.py", "harness.py", "hooks.py", "GUIDE.md", ".gitignore", "AGENTS.md",
                      "GEMINI.md", "CLAUDE.md", "config.example.yml"):
             shutil.copy2(ROOT / name, clone / name, follow_symlinks=False)

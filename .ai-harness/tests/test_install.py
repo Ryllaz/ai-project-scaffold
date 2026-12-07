@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tarfile
 import tempfile
@@ -20,7 +21,7 @@ class InstallTest(unittest.TestCase):
         self.workspace = self.project / ".ai-harness"
         self.archive = root / "template.tar.gz"
         with tarfile.open(self.archive, "w:gz") as archive:
-            for name in ("init.py", "templates", "connect.py", "hooks.py", "harness.py", "AGENTS.md", "GUIDE.md",
+            for name in ("init.py", "templates", "skills", "connect.py", "hooks.py", "harness.py", "AGENTS.md", "GUIDE.md",
                          ".gitignore", "config.example.yml"):
                 archive.add(ROOT / name, arcname=f"scaffold-main/.ai-harness/{name}")
             archive.add(ROOT.parent / "README.md", arcname="scaffold-main/README.md")
@@ -47,6 +48,52 @@ class InstallTest(unittest.TestCase):
         self.assertEqual((self.workspace / "config.yml").read_bytes(),
                          (self.workspace / "config.example.yml").read_bytes())
         self.assertEqual(list(self.project.glob(".scaffold-install.*")), [])
+
+    def check_skills(self):
+        for name in ("harness-import-artifact", "harness-import-memory"):
+            canonical = self.workspace / "skills" / name / "SKILL.md"
+            self.assertEqual(canonical.read_bytes(), (ROOT / "skills" / name / "SKILL.md").read_bytes())
+            for client in (".agents", ".claude"):
+                entry = self.project / client / "skills" / name
+                self.assertFalse(entry.readlink().is_absolute())
+                self.assertTrue((entry / "SKILL.md").samefile(canonical))
+
+    def test_installs_discoverable_skills(self):
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(self.install(role="").returncode, 0)
+        expected = {"harness-import-artifact", "harness-import-memory"}
+        for directory in (self.workspace / "skills", self.project / ".agents/skills", self.project / ".claude/skills"):
+            self.assertEqual({path.name for path in directory.iterdir() if path.is_dir()}, expected)
+        self.check_skills()
+
+    def test_documented_imports_in_installed_project(self):
+        self.assertEqual(self.install().returncode, 0)
+        cli = ["python3", ".ai-harness/harness.py", "--user", "Alex"]
+        def run(*args):
+            return subprocess.check_output([*cli, *args], cwd=self.project, text=True).strip()
+
+        sid = run("start", "Design review")
+        source = self.project / "report (final).pdf"
+        source.write_bytes(b"%PDF-1.4\x00")
+        note = self.project / "review.md"
+        note.write_text("Use millimetres for board dimensions.")
+        env = dict(self.env, owner="Alex", sid=sid, source=str(source), note=str(note),
+                   topic="Board dimensions")
+
+        def examples(skill):
+            text = (self.workspace / "skills" / f"harness-import-{skill}" / "SKILL.md").read_text()
+            return [subprocess.check_output(["sh", "-ec", cmd], env=env, cwd=self.project, text=True).strip()
+                    for cmd in re.findall(r"```sh\n(.*?)\n```", text, re.S)]
+
+        archived, = examples("artifact")
+        saved = self.project / archived
+        self.assertEqual(saved.read_bytes(), source.read_bytes())
+        self.assertEqual(saved.parent.parent.name, "artifacts")
+        self.assertTrue(saved.name.startswith(saved.parent.name))
+        self.assertIn(".pdf", run("context", "--session", sid))
+        memory, = examples("memory")
+        self.assertEqual((self.project / memory).parent.parent.name, "memory")
+        self.assertIn(note.read_text(), run("recall", "--session", sid, "--query", "dimensions"))
 
     def test_preserves_existing_git_directory(self):
         metadata = self.project / ".git"
@@ -115,8 +162,11 @@ class InstallTest(unittest.TestCase):
             (self.workspace / name).write_text("existing contents")
         result = self.install(role="")
         self.assertEqual(result.returncode, 0, result.stderr)
-        for path in self.workspace.iterdir():
-            self.assertEqual(path.read_text(), "existing contents")
+        for name in ("hooks.py", "init.py", "config.yml"):
+            self.assertEqual((self.workspace / name).read_text(), "existing contents")
+        self.assertTrue((self.workspace / "AGENTS.md").read_text().startswith("existing contents"))
+        self.assertIn("(skills/INDEX.md)", (self.workspace / "AGENTS.md").read_text())
+        self.check_skills()
         for name in ("CLAUDE.md", "GEMINI.md"):
             self.assertIn("@./.ai-harness/AGENTS.md", (self.project / name).read_text())
 

@@ -14,6 +14,14 @@ TEMPLATES = Path(__file__).resolve().parent / "templates"
 RULES = "./.ai-harness/AGENTS.md"
 START = "<!-- ai-harness -->"
 END = "<!-- /ai-harness -->"
+SKILLS = ("harness-import-artifact", "harness-import-memory")
+SKILL_FILES = (Path("INDEX.md"), *(Path(name) / "SKILL.md" for name in SKILLS))
+
+
+def with_import_index(rules):
+    if "(skills/INDEX.md)" in rules:
+        return rules
+    return rules + "\n\nSelect the matching document import skill from the [import skill index](skills/INDEX.md).\n"
 
 
 def instruction_block(original, reference, native_import):
@@ -126,21 +134,67 @@ def write_file(path, content):
             pending.unlink(missing_ok=True)
 
 
+def ensure_directory(path, project, created):
+    if path == project:
+        return
+    ensure_directory(path.parent, project, created)
+    if path.is_symlink() or (path.exists() and not path.is_dir()):
+        raise ValueError(f"Expected a project directory at {path}")
+    if not path.exists():
+        path.mkdir()
+        created.append(path)
+
+
 @contextmanager
-def connected(project):
+def connected(project, workspace=None):
     changes = project_changes(project)
+    if workspace is None:
+        workspace = project / ".ai-harness"
+    if workspace.is_symlink():
+        raise ValueError(f"Expected a workspace directory at {workspace}")
+    for relative in SKILL_FILES:
+        path = workspace / "skills" / relative
+        if (workspace / "skills").is_symlink() or path.parent.is_symlink():
+            raise ValueError(f"Expected a skill directory inside {workspace}: {path.parent}")
+        if read_file(path) is None:
+            content = (TEMPLATES.parent / "skills" / relative).read_bytes()
+            changes.append((path, None, content))
+
+    rules = workspace / "AGENTS.md"
+    original = read_file(rules)
+    if original is None:
+        raise ValueError(f"Missing shared instructions: {rules}")
+    updated = with_import_index(original.decode("utf-8")).encode()
+    if original != updated:
+        changes.append((rules, original, updated))
+
     applied, created = [], []
+    links = []
     try:
         for path, original, updated in changes:
-            if not path.parent.exists():
-                path.parent.mkdir()
-                created.append(path.parent)
+            ensure_directory(path.parent, project, created)
             if path.parent.is_symlink() or read_file(path) != original:
                 raise ValueError(f"Configuration changed during setup: {path}. Run setup again.")
             write_file(path, updated)
             applied.append((path, original, updated))
+        for client_dir in (".agents", ".claude"):
+            folder = project / client_dir / "skills"
+            ensure_directory(folder, project, created)
+            for name in SKILLS:
+                link = folder / name
+                target = Path("../../.ai-harness/skills") / name
+                if link.is_symlink() and link.readlink() == target:
+                    continue
+                if link.exists() or link.is_symlink():
+                    print(f"Keeping existing {link}. Harness skill available via skills/INDEX.md.", file=sys.stderr)
+                    continue
+                link.symlink_to(target, target_is_directory=True)
+                links.append((link, target))
         yield
     except BaseException:
+        for link, target in reversed(links):
+            if link.is_symlink() and link.readlink() == target:
+                link.unlink()
         for path, original, updated in reversed(applied):
             if read_file(path) == updated:
                 if original is None:

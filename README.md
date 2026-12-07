@@ -25,6 +25,8 @@ The managed runner works in the project root. For native clients, open the proje
 
 ## How clients connect
 
+When a user asks to add a document, the agent can choose from two [import skills](.ai-harness/skills/INDEX.md). “Keep this PDF” archives a file, and “remember the reporting units” saves a user-scoped memory. The installer exposes the skills through relative directory links in `.agents/skills/` and `.claude/skills/`. Clients that read the shared instructions can also use the Markdown index.
+
 Setup appends a marked block to each root instruction file, creating the file when needed. Existing project instructions stay in place. All three blocks refer to the same role and rules in `.ai-harness/AGENTS.md`.
 
 | Client | Instructions at the project root | Hook registration |
