@@ -12,6 +12,26 @@ installer=$(curl -fsSL https://raw.githubusercontent.com/Ryllaz/ai-project-scaff
 
 Enter the assistant's role and specialty at the prompt. Setup remembers the local user name and asks for it if needed. Run the same install command in a project with an earlier `.ai-harness/` installation to connect its clients and keep the current role, preferences and journals. To change the role of an installed harness, run `python3 .ai-harness/init.py`.
 
+## Update an installed project
+
+From the host project root, run this command to apply the latest template from `main`. Git and an empty working tree are optional.
+
+```sh
+updater=$(curl -fsSL https://raw.githubusercontent.com/Ryllaz/ai-project-scaffold/main/update.sh) && sh -c "$updater"
+```
+
+To preview the same update without writing to the project, pass `--check`:
+
+```sh
+updater=$(curl -fsSL https://raw.githubusercontent.com/Ryllaz/ai-project-scaffold/main/update.sh) && sh -c "$updater" -- --check
+```
+
+The updater refreshes the shared runtime, instructions, skills, template defaults and client registrations. It preserves the role between the markers in `.ai-harness/AGENTS.md`. User archives, profiles, local `config.yml`, project code, README and Git metadata stay in place. Existing client settings are merged by event. Run the update between agent turns and review changed hooks when your client prompts.
+
+The updater compares each managed file with its upstream fingerprint in `.ai-harness/template-state.md`. On the first update of an older installation it recognizes the previously published template files. Local edits are kept when the upstream file is unchanged. An overlapping edit or an unrecognized older version stops the update and names the file to reconcile before retrying. Files outside the current template inventory are retained.
+
+Before applying changes, the updater prints the path of a private recovery ZIP under `.ai-harness/.harness/updates/YYYY-MM-DD/`. It automatically rolls back applied writes on a handled failure. To reverse a successful update, extract the ZIP into a separate directory, restore the files from `before/` to their matching project paths, and review `added-paths.md` for new files and links to remove. Preserve any edits made since the update. A repeat run on an up-to-date installation creates no backup.
+
 ## Use the harness
 
 From your project root, start a session or launch a managed chat with a runner such as Codex CLI.
@@ -44,6 +64,7 @@ Setup reads the JSON registrations in `.ai-harness/templates/` and merges missin
 | Path | Purpose |
 | --- | --- |
 | `install.sh` | Download the shared template as a GitHub archive. |
+| `update.sh` | Preview or apply the latest template to an existing workspace. |
 | `init.py`, `harness.py` | Run setup or the harness directly from this template checkout. |
 | `.ai-harness/AGENTS.md` | Shared instructions and the assistant's role. |
 | `.ai-harness/config.example.yml` | Defaults used to create the local `config.yml`. |

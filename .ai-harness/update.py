@@ -1,0 +1,181 @@
+"""Apply an upstream workspace snapshot to an installed project."""
+import argparse
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import zipfile
+
+sys.dont_write_bytecode = True
+from connect import CLIENTS, SKILL_FILES, connected, ensure_directory, missing_skill_links, project_changes, read_file
+
+SOURCE = Path(__file__).resolve().parent
+RECEIPT = "template-state.md"
+PROGRAMS = ("init.py", "connect.py", "harness.py", "hooks.py", "update.py",
+            "GUIDE.md", ".gitignore", "config.example.yml", "legacy-hashes.md")
+
+
+def managed_files():
+    return [*map(Path, PROGRAMS), Path("CLAUDE.md"), Path("GEMINI.md"), Path("AGENTS.md"),
+            *(Path("templates") / f"{c}.json" for c in CLIENTS),
+            *(Path("skills") / name for name in SKILL_FILES)]
+
+
+def role_parts(data):
+    start, end = b"<!-- role -->", b"<!-- /role -->"
+    if data.count(start) != 1 or data.count(end) != 1 or data.index(start) >= data.index(end):
+        raise ValueError("AGENTS.md needs one ordered pair of role markers. Keep the role when resolving this file.")
+    before, rest = data.split(start)
+    role, after = rest.split(end)
+    return before + start, role, end + after
+
+
+def fingerprint(path, data):
+    if path == Path("AGENTS.md"):
+        before, _, after = role_parts(data)
+        data = before + after
+    return sha256(data).hexdigest()
+
+
+def receipt(snapshot):
+    lines = [f"{fingerprint(path, data)}  {path.as_posix()}" for path, data in sorted(snapshot.items())]
+    return ("# Installed template fingerprints\n\n```text\n" + "\n".join(lines) + "\n```\n").encode()
+
+
+def snapshot():
+    return {path: (SOURCE / path).read_bytes() for path in managed_files()}
+
+
+def fingerprints(document):
+    result = {}
+    text = document.decode("utf-8")
+    blocks = re.findall(r"(?ms)^```text\n(.*?)^```$", text)
+    if len(blocks) != 1 or not blocks[0].strip():
+        raise ValueError("Invalid template fingerprint list.")
+    for line in blocks[0].splitlines():
+        match = re.fullmatch(r"([a-f0-9]{64})  (.+)", line)
+        if not match:
+            raise ValueError("Invalid template fingerprint entry.")
+        digest, name = match.groups()
+        result.setdefault(Path(name), set()).add(digest)
+    return result
+
+
+def plan_update(workspace):
+    upstream = snapshot()
+    receipt_path = workspace / RECEIPT
+    recorded = read_file(receipt_path)
+    known = fingerprints(recorded if recorded is not None else upstream[Path("legacy-hashes.md")])
+    changes, conflicts, kept = [], [], []
+    old_hooks = {}
+    new_hooks = {}
+    for relative, remote in upstream.items():
+        path = workspace / relative
+        for name in relative.parents:
+            parent = workspace / name
+            if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
+                raise ValueError(f"Expected a directory inside the workspace: {parent}")
+        local = read_file(path)
+        new_hash = fingerprint(relative, remote)
+        base = known.get(relative, set())
+        updated = remote
+        if local is not None:
+            local_hash = fingerprint(relative, local)
+            if relative == Path("AGENTS.md"):
+                prefix, _, suffix = role_parts(remote)
+                updated = prefix + role_parts(local)[1] + suffix
+            if local != updated and local_hash not in base:
+                if ((new_hash in base and (recorded is not None or len(base) == 1))
+                        or (relative == Path("AGENTS.md") and local.startswith(updated))):
+                    updated = local
+                    kept.append(relative)
+                else:
+                    conflicts.append(relative)
+            if relative.parent == Path("templates") and local != updated and local_hash in base:
+                old_hooks[relative.stem] = json.loads(local)
+        if relative.parent == Path("templates"):
+            new_hooks[relative.stem] = json.loads(updated)
+        if local != updated:
+            changes.append((path, local, updated))
+    if conflicts:
+        names = "\n".join(f"  .ai-harness/{path}" for path in conflicts)
+        raise ValueError("Local and upstream content differ. Reconcile these files with the template, "
+                         f"then retry. Your files have been preserved.\n{names}")
+    current = receipt(upstream)
+    if current != recorded:
+        changes.append((receipt_path, recorded, current))
+    return changes, kept, old_hooks, new_hooks
+
+
+def backup(project, changes, links):
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%S.%fZ")
+    folder = project / ".ai-harness/.harness/updates" / stamp[:10]
+    ensure_directory(folder, project, [])
+    with tempfile.NamedTemporaryFile(prefix=stamp + "_", suffix=".zip", dir=folder, delete=False) as file:
+        archive = Path(file.name)
+        try:
+            with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as output:
+                new = [link.relative_to(project) for link, _ in links]
+                for path, original, _ in changes:
+                    relative = path.relative_to(project)
+                    if original is None:
+                        new.append(relative)
+                    else:
+                        entry = zipfile.ZipInfo.from_file(path, arcname=f"before/{relative}")
+                        output.writestr(entry, original, zipfile.ZIP_DEFLATED)
+                inventory = "# Paths introduced by this update\n\n" + "".join(f"- `{p}`\n" for p in new)
+                output.writestr("added-paths.md", inventory)
+            file.flush()
+            os.fsync(file.fileno())
+        except BaseException:
+            archive.unlink(missing_ok=True)
+            raise
+    return archive.relative_to(project)
+
+
+def main():
+    import fcntl
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="preview changes without writing to the project")
+    args = parser.parse_args()
+    project = Path.cwd()
+    workspace = project / ".ai-harness"
+    if workspace == SOURCE:
+        parser.error("Use update.sh to download the upstream snapshot.")
+    if workspace.is_symlink() or not workspace.is_dir() or not all(
+            read_file(workspace / name) is not None for name in ("init.py", "hooks.py", "harness.py", "AGENTS.md")):
+        parser.error("Run from the root of an installed harness project.")
+    lock = os.open(workspace, os.O_RDONLY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        changes, kept, old_hooks, new_hooks = plan_update(workspace)
+        changes = project_changes(project, old_hooks, new_hooks) + changes
+        links = missing_skill_links(project)
+        for path in kept:
+            print(f"Keeping local edits: .ai-harness/{path}")
+        for path, _, _ in changes:
+            print(f"{'Would update' if args.check else 'Planned'}: {path.relative_to(project)}")
+        for link, _ in links:
+            print(f"Register skill: {link.relative_to(project)}")
+        if args.check:
+            print("Preview complete. No project files written.")
+            return
+        if changes or links:
+            print(f"Recovery archive: {backup(project, changes, links)}", flush=True)
+            with connected(project, managed_changes=changes, planned_links=links):
+                pass
+        print("Harness is up to date.")
+    finally:
+        os.close(lock)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError) as exc:
+        sys.exit(f"Update stopped: {exc}")

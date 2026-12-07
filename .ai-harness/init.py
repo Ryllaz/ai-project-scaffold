@@ -9,6 +9,7 @@ sys.dont_write_bytecode = True
 from harness import username
 from connect import connected, with_import_index
 from hooks import CLIENTS
+from update import PROGRAMS, RECEIPT, receipt, snapshot
 
 SOURCE = Path(__file__).resolve().parent
 START, END = "<!-- role -->", "<!-- /role -->"
@@ -65,15 +66,20 @@ def main():
         draft.mkdir()
         staged_rules = draft / "AGENTS.md"
         staged_rules.write_text(rules, encoding="utf-8")
-        install_agent_pointers(target if target == SOURCE else draft, Path(staging))
         if target == SOURCE:
+            install_agent_pointers(target, Path(staging))
             with connected(project):
                 create_local_config(target)
                 username(target, args.user, remember=True)
                 staged_rules.replace(target / "AGENTS.md")
         else:
-            for name in ("init.py", "connect.py", "harness.py", "hooks.py", "GUIDE.md", ".gitignore", "config.example.yml"):
+            for name in PROGRAMS:
                 shutil.copyfile(SOURCE / name, draft / name)
+            for name in ("CLAUDE.md", "GEMINI.md"):
+                pointer = SOURCE / name
+                if pointer.is_file() and not pointer.is_symlink():
+                    shutil.copyfile(pointer, draft / name)
+            install_agent_pointers(draft, Path(staging))
             for folder in ("sessions", "artifacts", "outbox", "memory"):
                 placeholder = draft / "users" / "_template" / folder / ".gitkeep"
                 placeholder.parent.mkdir(parents=True)
@@ -86,6 +92,9 @@ def main():
             for client in CLIENTS:
                 name = Path("templates") / f"{client}.json"
                 shutil.copyfile(SOURCE / name, draft / name)
+            # A standalone copy inherits the upstream baseline even when its parent was customized.
+            prior = SOURCE / RECEIPT
+            (draft / RECEIPT).write_bytes(prior.read_bytes() if prior.is_file() else receipt(snapshot()))
             username(draft, args.user, remember=True)
             with connected(project, draft):
                 draft.rename(target)

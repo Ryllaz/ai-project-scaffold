@@ -39,7 +39,7 @@ def instruction_block(original, reference, native_import):
     return original + (separator + block + newline).encode()
 
 
-def hook_config(original, template):
+def hook_config(original, template, previous=None):
     def unique_keys(pairs):
         obj = {}
         for key, value in pairs:
@@ -57,13 +57,31 @@ def hook_config(original, template):
             config[key] = value
             changed = True
     hooks = config.setdefault("hooks", {})
+    insertion_points = {}
+    # Retire exact registrations from the installed template. Preserve independent host hooks.
+    for event, old_handlers in (previous or {}).get("hooks", {}).items():
+        entries = hooks.get(event, [])
+        if not isinstance(entries, list):
+            raise ValueError(f"hooks.{event} must be an array")
+        for handler in old_handlers:
+            if handler in template["hooks"].get(event, []):
+                continue
+            if any(entry != handler and covers(entry, handler) for entry in entries):
+                raise ValueError(f"hooks.{event} contains a customized retired hook. Reconcile it before updating.")
+            if handler in entries:
+                position = entries.index(handler)
+                insertion_points[event] = min(position, insertion_points.get(event, position))
+                hooks[event] = entries = [entry for entry in entries if entry != handler]
+                changed = True
     for event, required in template["hooks"].items():
         entries = hooks.setdefault(event, [])
         if not isinstance(entries, list):
             raise ValueError(f"hooks.{event} must be an array")
         for handler in required:
             if not any(covers(entry, handler) for entry in entries):
-                entries.append(handler)
+                position = insertion_points.get(event, len(entries))
+                entries.insert(position, handler)
+                insertion_points[event] = position + 1
                 changed = True
     if not changed:
         return original
@@ -88,7 +106,7 @@ def read_file(path):
     return path.read_bytes() if path.exists() else None
 
 
-def project_changes(project):
+def project_changes(project, old_hooks=None, new_hooks=None):
     changes = []
 
     def plan(path, transform):
@@ -115,8 +133,9 @@ def project_changes(project):
         plan(canonical, lambda old: instruction_block(old or b"", reference, native))
 
     for client, (location, *_) in CLIENTS.items():
-        template = json.loads((TEMPLATES / f"{client}.json").read_text(encoding="utf-8"))
-        plan(project / location, lambda old: hook_config(old, template))
+        template = (new_hooks[client] if new_hooks is not None else
+                    json.loads((TEMPLATES / f"{client}.json").read_text(encoding="utf-8")))
+        plan(project / location, lambda old: hook_config(old, template, (old_hooks or {}).get(client)))
     return changes
 
 
@@ -145,11 +164,8 @@ def ensure_directory(path, project, created):
         created.append(path)
 
 
-@contextmanager
-def connected(project, workspace=None):
+def installation_changes(project, workspace):
     changes = project_changes(project)
-    if workspace is None:
-        workspace = project / ".ai-harness"
     if workspace.is_symlink():
         raise ValueError(f"Expected a workspace directory at {workspace}")
     for relative in SKILL_FILES:
@@ -168,6 +184,34 @@ def connected(project, workspace=None):
     if original != updated:
         changes.append((rules, original, updated))
 
+    return changes
+
+
+def missing_skill_links(project):
+    links = []
+    for client_dir in (".agents", ".claude"):
+        folder = project / client_dir / "skills"
+        for parent in (folder.parent, folder):
+            if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
+                raise ValueError(f"Expected a project directory at {parent}")
+        for name in SKILLS:
+            link = folder / name
+            target = Path("../../.ai-harness/skills") / name
+            if link.is_symlink() and link.readlink() == target:
+                continue
+            if link.exists() or link.is_symlink():
+                print(f"Keeping existing {link}. Harness skill available via skills/INDEX.md.", file=sys.stderr)
+                continue
+            links.append((link, target))
+    return links
+
+
+@contextmanager
+def connected(project, workspace=None, *, managed_changes=None, planned_links=None):
+    changes = managed_changes if managed_changes is not None else installation_changes(
+        project, workspace or project / ".ai-harness")
+    if planned_links is None:
+        planned_links = missing_skill_links(project)
     applied, created = [], []
     links = []
     try:
@@ -177,19 +221,10 @@ def connected(project, workspace=None):
                 raise ValueError(f"Configuration changed during setup: {path}. Run setup again.")
             write_file(path, updated)
             applied.append((path, original, updated))
-        for client_dir in (".agents", ".claude"):
-            folder = project / client_dir / "skills"
-            ensure_directory(folder, project, created)
-            for name in SKILLS:
-                link = folder / name
-                target = Path("../../.ai-harness/skills") / name
-                if link.is_symlink() and link.readlink() == target:
-                    continue
-                if link.exists() or link.is_symlink():
-                    print(f"Keeping existing {link}. Harness skill available via skills/INDEX.md.", file=sys.stderr)
-                    continue
-                link.symlink_to(target, target_is_directory=True)
-                links.append((link, target))
+        for link, target in planned_links:
+            ensure_directory(link.parent, project, created)
+            link.symlink_to(target, target_is_directory=True)
+            links.append((link, target))
         yield
     except BaseException:
         for link, target in reversed(links):

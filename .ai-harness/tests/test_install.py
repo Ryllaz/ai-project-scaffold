@@ -6,6 +6,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,7 +22,7 @@ class InstallTest(unittest.TestCase):
         self.workspace = self.project / ".ai-harness"
         self.archive = root / "template.tar.gz"
         with tarfile.open(self.archive, "w:gz") as archive:
-            for name in ("init.py", "templates", "skills", "connect.py", "hooks.py", "harness.py", "AGENTS.md", "GUIDE.md",
+            for name in ("update.py", "legacy-hashes.md", "init.py", "templates", "skills", "connect.py", "hooks.py", "harness.py", "AGENTS.md", "CLAUDE.md", "GEMINI.md", "GUIDE.md",
                          ".gitignore", "config.example.yml"):
                 archive.add(ROOT / name, arcname=f"scaffold-main/.ai-harness/{name}")
             archive.add(ROOT.parent / "README.md", arcname="scaffold-main/README.md")
@@ -34,6 +35,110 @@ class InstallTest(unittest.TestCase):
     def install(self, role="Music archivist\n"):
         return subprocess.run(["sh", str(ROOT.parent / "install.sh")], cwd=self.project,
                               env=self.env, input=role, capture_output=True, text=True)
+
+    def update(self, *args):
+        return subprocess.run(["sh", str(ROOT.parent / "update.sh"), *args], cwd=self.project,
+                              env=self.env, capture_output=True, text=True)
+
+    def newer_archive(self):
+        extracted = self.archive.parent / "upstream"
+        with tarfile.open(self.archive) as archive:
+            archive.extractall(extracted)
+        source = extracted / "scaffold-main" / ".ai-harness"
+        for name in ("harness.py", "AGENTS.md"):
+            with (source / name).open("a") as file:
+                file.write("\n# Next release\n")
+        template = source / "templates/codex.json"
+        template.write_text(template.read_text().replace("exec python3", "exec env python3"))
+        with tarfile.open(self.archive, "w:gz") as archive:
+            archive.add(source.parent, arcname="scaffold-main")
+        return source
+
+    def test_update_preserves_data_and_is_repeatable(self):
+        self.assertEqual(self.install().returncode, 0)
+        source = self.newer_archive()
+        protected = {}
+        for name in (".ai-harness/users/A/sessions/a.md", ".ai-harness/users/B/memory/b.md",
+                     ".ai-harness/users/B/artifacts/data.bin", ".ai-harness/.harness/profiles/B/profile.md",
+                     ".ai-harness/config.yml", ".ai-harness/skills/personal/SKILL.md", ".git/index", "README.md"):
+            p = self.project / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"private data" if p.suffix != ".bin" else bytes(range(256)))
+            protected[p] = p.read_bytes()
+        guide = self.workspace / "GUIDE.md"
+        guide.write_text("My local guide")
+        protected[guide] = guide.read_bytes()
+        settings = self.project / ".codex/hooks.json"
+        config = json.loads(settings.read_text())
+        custom = {"hooks": [{"type": "command", "command": "echo existing"}]}
+        config["hooks"]["Stop"].insert(0, custom)
+        settings.write_text(json.dumps(config))
+        original = (self.workspace / "harness.py").read_bytes()
+        preview = self.update("--check")
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertIn("Would update: .ai-harness/harness.py", preview.stdout)
+        self.assertEqual((self.workspace / "harness.py").read_bytes(), original)
+        self.assertFalse((self.workspace / ".harness/updates").exists())
+        applied = self.update()
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertEqual((self.workspace / "harness.py").read_bytes(), (source / "harness.py").read_bytes())
+        rules = (self.workspace / "AGENTS.md").read_text()
+        self.assertIn("Music archivist", rules)
+        self.assertIn("# Next release", rules)
+        expected = json.loads((source / "templates/codex.json").read_text())["hooks"]["Stop"]
+        self.assertEqual(json.loads(settings.read_text())["hooks"]["Stop"], [custom, *expected])
+        for path, data in protected.items():
+            self.assertEqual(path.read_bytes(), data)
+        backups = self.workspace / ".harness/updates"
+        archive, = backups.rglob("*.zip")
+        with zipfile.ZipFile(archive) as saved:
+            self.assertEqual(saved.read("before/.ai-harness/harness.py"), original)
+            self.assertNotIn("before/.ai-harness/config.yml", saved.namelist())
+        again = self.update()
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertNotIn("Planned:", again.stdout)
+        self.assertEqual(list(backups.rglob("*.zip")), [archive])
+
+    def test_update_conflict_keeps_original_workspace(self):
+        self.assertEqual(self.install().returncode, 0)
+        self.newer_archive()
+        runtime = self.workspace / "harness.py"
+        runtime.write_text("# local edit")
+        baseline = {p: p.read_bytes() for p in self.project.rglob("*") if p.is_file()}
+        for args in (("--check",), ()):
+            result = self.update(*args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(".ai-harness/harness.py", result.stderr)
+            self.assertEqual({p: p.read_bytes() for p in self.project.rglob("*") if p.is_file()}, baseline)
+
+    def test_failed_write_rolls_back_runtime_and_client_changes(self):
+        self.assertEqual(self.install().returncode, 0)
+        source = self.newer_archive()
+        baseline = {p: p.read_bytes() for p in self.project.rglob("*") if p.is_file()}
+        script = """
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv.pop())
+import connect, update
+write = connect.write_file
+def fail_on_rules(path, data):
+    if path == Path.cwd() / ".ai-harness/AGENTS.md":
+        raise OSError("simulated write failure")
+    write(path, data)
+connect.write_file = fail_on_rules
+update.main()
+"""
+        result = subprocess.run(["python3", "-B", "-c", script, str(source)], cwd=self.project,
+                                env=self.env, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("simulated write failure", result.stderr)
+        for path, content in baseline.items():
+            self.assertEqual(path.read_bytes(), content)
+        self.assertEqual(self.update().returncode, 0)
+
+    def test_update_requires_an_installation(self):
+        self.assertNotEqual(self.update().returncode, 0)
+        self.assertEqual(list(self.project.iterdir()), [])
 
     def test_installs_and_personalizes_without_git(self):
         result = self.install()
