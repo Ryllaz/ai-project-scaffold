@@ -1,0 +1,10 @@
+/users/*
+!/users/_template/
+/users/_template/*/*
+!/users/_template/*/.gitkeep
+/.harness/*
+!/.harness/profiles/
+/.harness/profiles/*
+!/.harness/profiles/.gitkeep
+__pycache__/
+/config.yml

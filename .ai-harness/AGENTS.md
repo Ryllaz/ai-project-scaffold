@@ -12,14 +12,14 @@ When delegating, pass `subagents.model` and `subagents.reasoning_effort` to the 
 
 Preserve the original wording and language of each user message and assistant reply in the session journal. Save text artifacts as UTF-8 Markdown and use code blocks for source code and structured data.
 
-Use one session ID per conversation, including after a restart. Run commands from the workspace root. The harness resolves the archive owner. Carry the archive owner and session ID together through the entire conversation, including tool calls and subagents. Use the owner supplied by the integration or hook. Pass it via `--user` or the process-local `HARNESS_USER`. In a shared deployment, obtain that identity from the caller's account. The `identify` command sets a personal OS-login default for single-user use.
+Use one session ID per conversation, including after a restart. Run the harness commands below from the installed `.ai-harness/` directory. From the enclosing project, use `python3 .ai-harness/harness.py` and read `.ai-harness/config.yml`. The harness resolves the archive owner. Carry the archive owner and session ID together through the entire conversation, including tool calls and subagents. Use the owner supplied by the integration or hook. Pass it via `--user` or the process-local `HARNESS_USER`. In a shared deployment, obtain that identity from the caller's account. The `identify` command sets a personal OS-login default for single-user use.
 
 ## Record each message
 
 - **Managed chat.** With `HARNESS_MANAGED=1`, the harness records both sides of the conversation. Send the visible answer to stdout. Put finished files in `HARNESS_OUTBOX` and share this directory with any subagents. Package interdependent files in one ZIP when their relative paths matter.
 - **Client with active project hooks.** The hooks record the user's submission and the client's completed reply. Leave message recording to the hook. Use the session ID supplied by the hook for artifacts. In Cursor, use `context --query` with a distinctive phrase from the current prompt to locate the matching journal and verify it before attaching files.
 - **Client with workspace access and no active hooks.** On the first message, run `python3 harness.py start "Short topic"` and retain its ID. As soon as each user message arrives, pass its exact text to `python3 harness.py append ID user` on stdin. Do this before working on the request. Immediately before sending each final reply, pass that exact text to `python3 harness.py append ID assistant`. Preserve line breaks. Check the exit status after each write and report a storage failure to the user.
-- **Web chat without workspace access.** Offer a Markdown transcript with the visible messages in order and separate attachments for local import. See the README for the import command.
+- **Web chat without workspace access.** Offer a Markdown transcript with the visible messages in order and separate attachments for local import. See [the workspace guide](GUIDE.md) for the import command.
 
 In native clients, register each finished file with `python3 harness.py artifact ID "path"` and share the printed archive path. Give subagents the same user and session ID for registering their results. Use `append ID tool` for a tool result the user needs to retain.
 

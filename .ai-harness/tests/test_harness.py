@@ -15,14 +15,15 @@ class HarnessTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.project = Path(self.tmp.name) / "assistant"
+        self.project = Path(self.tmp.name) / "assistant" / ".ai-harness"
         self.env = dict(os.environ, HARNESS_USER="", USER="", USERNAME="", LOGNAME="")
-        result = self.cli(ROOT / "init.py", self.project, data="Music archivist\nZoë\n")
+        result = self.cli(ROOT.parent / "init.py", self.project.parent, data="Music archivist\nZoë\n")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def cli(self, script, *args, data="", **env):
         return subprocess.run([sys.executable, script, *args], input=data, text=True,
-                              capture_output=True, env={**self.env, **env})
+                              capture_output=True, env={**self.env, **env},
+                              cwd=self.project if self.project.exists() else self.tmp.name)
 
     def run_cli(self, *args, **kwargs):
         result = self.cli(self.project / "harness.py", *args, **kwargs)
@@ -46,7 +47,7 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("Music archivist", rules.read_text())
         self.assert_agent_pointers(self.project)
         self.assert_agent_pointers(ROOT)
-        self.assertNotEqual(self.cli(ROOT / "init.py", self.project).returncode, 0)
+        self.assertNotEqual(self.cli(ROOT / "init.py", self.project.parent).returncode, 0)
         self.assertIn("archivist", rules.read_text())
 
     def test_local_preferences_lifecycle(self):
@@ -61,7 +62,7 @@ class HarnessTest(unittest.TestCase):
         child = self.project.parent / "child"
         setup = self.cli(self.project / "init.py", child, "--user", "Alex", data="New role\n")
         self.assertEqual(setup.returncode, 0, setup.stderr)
-        self.assertEqual((child / "config.yml").read_bytes(), example.read_bytes())
+        self.assertEqual((child / ".ai-harness/config.yml").read_bytes(), example.read_bytes())
         runner = "import sys; print('loaded' if " + repr(preferences.strip()) + " in sys.stdin.read() else 'missing')"
         self.assertEqual(self.run_cli("chat", "--", sys.executable, "-c", runner, data="hello\n"), "loaded")
 
@@ -139,9 +140,9 @@ class HarnessTest(unittest.TestCase):
         self.assertIn(second, self.run_cli("context", HARNESS_USER="Second"))
 
     def test_root_workspace_and_in_place_init(self):
-        clone = Path(self.tmp.name) / "root"
-        clone.mkdir()
-        for name in ("init.py", "harness.py", "hooks.py", "README.md", ".gitignore", "AGENTS.md",
+        clone = Path(self.tmp.name) / "root" / ".ai-harness"
+        clone.mkdir(parents=True)
+        for name in ("init.py", "harness.py", "hooks.py", "GUIDE.md", ".gitignore", "AGENTS.md",
                      "GEMINI.md", "CLAUDE.md", "config.example.yml"):
             shutil.copy2(ROOT / name, clone / name, follow_symlinks=False)
         # Recreate both entry points produced by previous scaffold versions.
@@ -238,7 +239,7 @@ class HarnessTest(unittest.TestCase):
         saved = self.project / self.run_cli("artifact", sid, pdf)
         self.assertEqual(saved.suffix, ".pdf")
         self.assertEqual(saved.read_bytes(), pdf.read_bytes())
-        profiles = [p for p in (self.project / ".harness").rglob("*") if p.is_file()]
+        profiles = [p for p in (self.project / ".harness").rglob("*") if p.is_file() and p.name != ".gitkeep"]
         self.assertEqual(len(profiles), 1)
         self.assertEqual(profiles[0].suffix, ".md")
         self.assertEqual(profiles[0].name[:10], profiles[0].parent.name)

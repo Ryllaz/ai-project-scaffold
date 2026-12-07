@@ -19,6 +19,7 @@ class RecordingTest(unittest.TestCase):
         self.env = dict(os.environ, HARNESS_MANAGED="", HARNESS_USER="test")
         subprocess.run([sys.executable, ROOT / "init.py", self.root], env=self.env,
                        input=b"tester\n", capture_output=True, check=True)
+        self.root = self.root / ".ai-harness"
         self.cli = [sys.executable, self.root / "harness.py"]
 
     def test_killed_chat_retains_partial_reply(self):
@@ -176,7 +177,7 @@ class RecordingTest(unittest.TestCase):
 
     def test_write_error_prevents_model_launch(self):
         # A missing journal after the first turn must be reported on the next input.
-        marker = self.root / "model-ran-twice"
+        marker = self.root.parent / "model-ran-twice"
         runner = ("from pathlib import Path; import sys; sys.stdin.read(); "
                   "p=Path('model-ran-twice'); p.write_text(p.read_text()+'x' if p.exists() else 'x'); "
                   "print('ready', flush=True)")
