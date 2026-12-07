@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeSubmitPrompt": [
+      {
+        "command": "python3 hooks.py cursor"
+      }
+    ],
+    "afterAgentResponse": [
+      {
+        "command": "python3 hooks.py cursor"
+      }
+    ]
+  }
+}

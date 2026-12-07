@@ -1,0 +1,7 @@
+# Use "auto" to reply in the user's language, or set a language such as "uk".
+language: auto
+
+# "inherit" keeps the client defaults. Use values supported by your client.
+subagents:
+  model: inherit
+  reasoning_effort: inherit
