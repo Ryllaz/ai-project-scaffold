@@ -50,19 +50,19 @@ jobs:
 
               assert (project / ".git/index").read_bytes() == index
               assert readme.read_bytes() == b"# Host README\r\n"
-              assert "Keep host instructions" in (project / "AGENTS.md").read_text()
-              assert "Windows test assistant" in (project / ".ai-harness/AGENTS.md").read_text()
-              codex = json.loads((project / ".codex/hooks.json").read_text())
+              assert "Keep host instructions" in (project / "AGENTS.md").read_text(encoding="utf-8")
+              assert "Windows test assistant" in (project / ".ai-harness/AGENTS.md").read_text(encoding="utf-8")
+              codex = json.loads((project / ".codex/hooks.json").read_text(encoding="utf-8"))
               assert codex["description"] == "keep" and len(codex["hooks"]["Stop"]) == 1
               entry = project / ".agents/skills/harness-import-memory/SKILL.md"
-              assert "../../../.ai-harness/skills/harness-import-memory/SKILL.md" in entry.read_text()
+              assert "../../../.ai-harness/skills/harness-import-memory/SKILL.md" in entry.read_text(encoding="utf-8")
 
               nested = project / "nested"
               nested.mkdir()
               cases = ((".codex/hooks.json", "UserPromptSubmit"), (".claude/settings.json", "UserPromptSubmit"),
                        (".gemini/settings.json", "BeforeAgent"), (".cursor/hooks.json", "beforeSubmitPrompt"))
               for filename, event in cases:
-                  entry = json.loads((project / filename).read_text())["hooks"][event][0]
+                  entry = json.loads((project / filename).read_text(encoding="utf-8"))["hooks"][event][0]
                   command = entry.get("hooks", [entry])[0]["command"]
                   payload = dict(hook_event_name=event, session_id="test", conversation_id="test", prompt="test prompt")
                   subprocess.run(command, cwd=nested, shell=True, input=json.dumps(payload).encode(), check=True)
