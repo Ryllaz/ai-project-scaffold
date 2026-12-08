@@ -12,48 +12,67 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - name: Install and reconnect in an existing Windows project
-        shell: powershell
+      - name: Install and reconnect through cmd.exe in an existing project
+        shell: python
         env:
-          REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          AI_HARNESS_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $project = Join-Path $env:RUNNER_TEMP 'host project'
-          New-Item -ItemType Directory -Path $project | Out-Null
-          Set-Location -LiteralPath $project
-          git init --quiet
-          Set-Content README.md 'Keep host README'
-          git add README.md
-          $index = (Get-FileHash .git/index).Hash
-          $readme = (Get-FileHash README.md).Hash
-          Set-Content AGENTS.md 'Keep host instructions'
-          New-Item -ItemType Directory .codex | Out-Null
-          Set-Content .codex/hooks.json '{"description":"keep","hooks":{}}'
-          Set-Content role.md 'Windows test assistant'
-          $url = "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:REVISION/install.ps1"
-          $install = [scriptblock]::Create((Invoke-RestMethod -UseBasicParsing $url))
-          & $install -Revision $env:REVISION -RoleFile role.md -UserName Alex
-          & $install -Revision $env:REVISION
-          if ((Get-FileHash README.md).Hash -ne $readme -or (Get-FileHash .git/index).Hash -ne $index) { throw 'Host project changed' }
-          if ((Get-Content AGENTS.md -Raw) -notmatch 'Keep host instructions') { throw 'Missing host instructions' }
-          if ((Get-Content .ai-harness/AGENTS.md -Raw) -notmatch 'Windows test assistant') { throw 'Missing role' }
-          $codex = Get-Content .codex/hooks.json -Raw | ConvertFrom-Json
-          if ($codex.description -ne 'keep' -or $codex.hooks.Stop.Count -ne 1) { throw 'Unexpected hook merge' }
-          $skill = Get-Content .agents/skills/harness-import-memory/SKILL.md -Raw
-          if ($skill -notmatch '../../../.ai-harness/skills/harness-import-memory/SKILL.md') { throw 'Missing skill pointer' }
-          $env:HARNESS_USER = 'Alex'
-          @'
           import json
+          import os
           import subprocess
           from pathlib import Path
-          cases = ((".codex/hooks.json", "UserPromptSubmit"), (".claude/settings.json", "UserPromptSubmit"),
-                   (".gemini/settings.json", "BeforeAgent"), (".cursor/hooks.json", "beforeSubmitPrompt"))
-          Path("nested").mkdir()
-          for filename, event in cases:
-              entry = json.loads(Path(filename).read_text(encoding="utf-8"))["hooks"][event][0]
-              command = entry.get("hooks", [entry])[0]["command"]
-              payload = dict(hook_event_name=event, session_id="test", conversation_id="test", prompt="test prompt")
-              subprocess.run(command, shell=True, cwd="nested", input=json.dumps(payload).encode(), check=True)
-          assert len(list(Path(".ai-harness/users").glob("*/sessions/*/*.md"))) == 4
-          '@ | python -X utf8 -
-          if ($LASTEXITCODE -ne 0) { throw 'Hook smoke test failed' }
+          from tempfile import TemporaryDirectory
+          from urllib.request import urlretrieve
+
+          revision = os.environ["AI_HARNESS_REVISION"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          with TemporaryDirectory() as temp:
+              installer = Path(temp) / "install harness.cmd"
+              urlretrieve(f"https://raw.githubusercontent.com/{repo}/{revision}/install.cmd", installer)
+              project = Path(temp) / "host project"
+              project.mkdir()
+
+              def run(*args, **kwargs):
+                  return subprocess.run(args, cwd=project, check=True, **kwargs)
+
+              run("git", "init", "--quiet")
+              readme = project / "README.md"
+              readme.write_bytes(b"# Host README\r\n")
+              run("git", "add", "README.md")
+              index = (project / ".git/index").read_bytes()
+              (project / "AGENTS.md").write_text("Keep host instructions")
+              (project / ".codex").mkdir()
+              (project / ".codex/hooks.json").write_text('{"description":"keep","hooks":{}}')
+              (project / "role file.md").write_text("Windows test assistant")
+              cmd = ("cmd.exe", "/d", "/c", "call", str(installer))
+              run(*cmd, "--role-file", "role file.md", "--user", "Alex")
+              run(*cmd, stdin=subprocess.DEVNULL)
+
+              assert (project / ".git/index").read_bytes() == index
+              assert readme.read_bytes() == b"# Host README\r\n"
+              assert "Keep host instructions" in (project / "AGENTS.md").read_text()
+              assert "Windows test assistant" in (project / ".ai-harness/AGENTS.md").read_text()
+              codex = json.loads((project / ".codex/hooks.json").read_text())
+              assert codex["description"] == "keep" and len(codex["hooks"]["Stop"]) == 1
+              entry = project / ".agents/skills/harness-import-memory/SKILL.md"
+              assert "../../../.ai-harness/skills/harness-import-memory/SKILL.md" in entry.read_text()
+
+              nested = project / "nested"
+              nested.mkdir()
+              cases = ((".codex/hooks.json", "UserPromptSubmit"), (".claude/settings.json", "UserPromptSubmit"),
+                       (".gemini/settings.json", "BeforeAgent"), (".cursor/hooks.json", "beforeSubmitPrompt"))
+              for filename, event in cases:
+                  entry = json.loads((project / filename).read_text())["hooks"][event][0]
+                  command = entry.get("hooks", [entry])[0]["command"]
+                  payload = dict(hook_event_name=event, session_id="test", conversation_id="test", prompt="test prompt")
+                  subprocess.run(command, cwd=nested, shell=True, input=json.dumps(payload).encode(), check=True)
+              assert len(list((project / ".ai-harness/users").glob("*/sessions/*/*.md"))) == 4
+
+              fresh = Path(temp) / "fresh project"
+              fresh.mkdir()
+              subprocess.run(cmd, cwd=fresh, input="Привіт, асистенте!\n".encode(), check=True)
+              assert "Привіт, асистенте!" in (fresh / ".ai-harness/AGENTS.md").read_text(encoding="utf-8")
+              occupied = Path(temp) / "occupied"
+              (occupied / ".ai-harness").mkdir(parents=True)
+              assert subprocess.run(cmd, cwd=occupied, stdin=subprocess.DEVNULL).returncode != 0
+              assert list((occupied / ".ai-harness").iterdir()) == []

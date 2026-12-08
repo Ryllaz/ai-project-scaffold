@@ -10,10 +10,10 @@ Run from the project root on macOS or Linux with Python 3.9+, `curl`, and `tar`:
 installer=$(curl -fsSL https://raw.githubusercontent.com/Ryllaz/ai-project-scaffold/main/install.sh) && sh -c "$installer"
 ```
 
-On Windows, open PowerShell 5.1 or later in the project root with Python 3.9+ available as `python`:
+On Windows, open Command Prompt (`cmd.exe`) in the project root. Requires Python 3.9+ on PATH as `python`, `curl.exe`, and `tar.exe`.
 
-```powershell
-& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing https://raw.githubusercontent.com/Ryllaz/ai-project-scaffold/main/install.ps1)))
+```bat
+curl.exe -fsSL "https://raw.githubusercontent.com/Ryllaz/ai-project-scaffold/main/install.cmd" -o "%TEMP%\ai-harness-install.cmd" && "%TEMP%\ai-harness-install.cmd"
 ```
 
 Enter the assistant's role and specialty. Open the project in your AI client, review any hook prompts, and start a chat. For a managed chat with Codex CLI, run the following command (use `python` on Windows):
@@ -36,7 +36,7 @@ Updates preserve the role, local settings, and user data. Conflicting edits stop
 
 ```text
 .
-├── install.sh / install.ps1  # Install on Unix or Windows
+├── install.sh / install.cmd  # Install on Unix or Windows
 ├── update.sh                # Update on macOS or Linux
 ├── init.py / harness.py    # Run setup or the CLI from this checkout
 └── .ai-harness/

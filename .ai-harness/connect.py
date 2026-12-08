@@ -174,10 +174,11 @@ def project_changes(project, old_hooks=None, new_hooks=None):
 
 def write_file(path, content):
     mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else None
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
-        pending = Path(file.name)
+    file = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    pending = Path(file.name)
     try:
-        pending.write_bytes(content)
+        with file:
+            file.write(content)
         if mode is not None:
             pending.chmod(mode)
         pending.replace(path)
@@ -301,7 +302,8 @@ def connected(project, workspace=None, *, managed_changes=None, planned_links=No
 if __name__ == "__main__":
     project = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     try:
-        if not (project / ".ai-harness/hooks.py").is_file() or not (project / ".ai-harness/AGENTS.md").is_file():
+        workspace = project / ".ai-harness"
+        if is_link(workspace) or not all((workspace / name).is_file() for name in ("init.py", "hooks.py", "AGENTS.md")):
             raise ValueError(f"Install .ai-harness in {project} first.")
         with connected(project):
             print(f"Connected project clients: {project}")

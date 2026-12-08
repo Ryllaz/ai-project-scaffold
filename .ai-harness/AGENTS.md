@@ -12,7 +12,7 @@ When delegating, pass `subagents.model` and `subagents.reasoning_effort` to the 
 
 Preserve the original wording and language of each user message and assistant reply in the session journal. Save text artifacts as UTF-8 Markdown and use code blocks for source code and structured data.
 
-Use one session ID per conversation, including after a restart. Run the harness commands below from the installed `.ai-harness/` directory. From the enclosing project, use `python3 .ai-harness/harness.py` and read `.ai-harness/config.yml`. The harness resolves the archive owner. Carry the archive owner and session ID together through the entire conversation, including tool calls and subagents. Use the owner supplied by the integration or hook. Pass it via `--user` or the process-local `HARNESS_USER`. In a shared deployment, obtain that identity from the caller's account. The `identify` command sets a personal OS-login default for single-user use.
+Use one session ID per conversation, including after a restart. On Windows, use `python -X utf8` wherever a harness command uses `python3`. Run the harness commands below from the installed `.ai-harness/` directory. From the enclosing project, use `python3 .ai-harness/harness.py` and read `.ai-harness/config.yml`. The harness resolves the archive owner. Carry the archive owner and session ID together through the entire conversation, including tool calls and subagents. Use the owner supplied by the integration or hook. Pass it via `--user` or the process-local `HARNESS_USER`. In a shared deployment, obtain that identity from the caller's account. The `identify` command sets a personal OS-login default for single-user use.
 
 ## Record each message
 
