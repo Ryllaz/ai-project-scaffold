@@ -10,7 +10,13 @@ Run from the project root on macOS or Linux with Python 3.9+, `curl`, and `tar`:
 installer=$(curl -fsSL https://raw.githubusercontent.com/Ryllaz/ai-project-scaffold/main/install.sh) && sh -c "$installer"
 ```
 
-Enter the assistant's role and specialty. Open the project in your AI client, review any hook prompts, and start a chat. For a managed chat with Codex CLI, run:
+On Windows, open PowerShell 5.1 or later in the project root with Python 3.9+ available as `python`:
+
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod -UseBasicParsing https://raw.githubusercontent.com/Ryllaz/ai-project-scaffold/main/install.ps1)))
+```
+
+Enter the assistant's role and specialty. Open the project in your AI client, review any hook prompts, and start a chat. For a managed chat with Codex CLI, run the following command (use `python` on Windows):
 
 ```sh
 python3 .ai-harness/harness.py chat --title "Project planning" -- codex exec --skip-git-repo-check --sandbox workspace-write -
@@ -18,7 +24,7 @@ python3 .ai-harness/harness.py chat --title "Project planning" -- codex exec --s
 
 ## Update
 
-Run between agent turns. To preview changes first, append `-- --check` to this command:
+On macOS or Linux, run between agent turns. To preview changes first, append `-- --check` to this command:
 
 ```sh
 updater=$(curl -fsSL https://raw.githubusercontent.com/Ryllaz/ai-project-scaffold/main/update.sh) && sh -c "$updater"
@@ -30,7 +36,8 @@ Updates preserve the role, local settings, and user data. Conflicting edits stop
 
 ```text
 .
-├── install.sh / update.sh  # Install or update a project
+├── install.sh / install.ps1  # Install on Unix or Windows
+├── update.sh                # Update on macOS or Linux
 ├── init.py / harness.py    # Run setup or the CLI from this checkout
 └── .ai-harness/
     ├── AGENTS.md           # Assistant role and shared instructions
