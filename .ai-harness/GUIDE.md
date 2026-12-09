@@ -6,7 +6,7 @@ To change the assistant's role and specialty, run `python3 init.py` here. For un
 
 ## Local preferences
 
-Edit `config.yml` in the workspace root. Setup creates it from [config.example.yml](config.example.yml) on first use and preserves your edits on later runs. Each new workspace starts from the example. Git ignores the local copy.
+Edit `config.yml` in the workspace root. Setup creates it from [config.example.yml](config.example.yml) on first use and preserves your edits on later runs. Each new workspace starts from the example. Installed projects can track `config.yml` and other workspace data with their own Git rules.
 
 ```yaml
 language: uk

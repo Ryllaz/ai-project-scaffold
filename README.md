@@ -5,6 +5,7 @@ Add an AI assistant to a new or existing project. The harness keeps each user's 
 ## Install
 
 Run the command for your platform from the project root.
+Installed harness files follow your project's Git rules. You can stage sessions, memory, artifacts, and local settings like other project files.
 
 ### macOS or Linux
 
@@ -33,6 +34,8 @@ python3 .ai-harness/harness.py chat --title "Project planning" -- codex exec --s
 ## Update
 
 Run from the project root between agent turns. Updates preserve the role, local settings, and user data. Conflicting edits stop the update. Before applying changes, the updater prints the path to its recovery ZIP.
+
+Updates remove the original scaffold-provided `.ai-harness/.gitignore` from older installations and preserve custom ignore rules.
 
 ### macOS or Linux
 

@@ -40,6 +40,8 @@ jobs:
               run("git", "init", "--quiet")
               readme = project / "README.md"
               readme.write_bytes(b"# Host README\r\n")
+              host_ignore = project / ".gitignore"
+              host_ignore.write_bytes(b"*.tmp\r\n")
               run("git", "add", "README.md")
               index = (project / ".git/index").read_bytes()
               (project / "AGENTS.md").write_text("Keep host instructions")
@@ -74,6 +76,11 @@ jobs:
               urlretrieve(f"https://raw.githubusercontent.com/{repo}/{revision}/update.cmd", updater)
               update = ("cmd.exe", "/d", "/c", "call", str(updater))
               workspace = project / ".ai-harness"
+              legacy_ignore = workspace / ".gitignore"
+              assert not legacy_ignore.exists()
+              assert host_ignore.read_bytes() == b"*.tmp\r\n"
+              prior_rules = b"/config.yml\n/users/*\n/.harness/*\n"
+              legacy_ignore.write_bytes(prior_rules)
               runtime = workspace / "harness.py"
               released = runtime.read_bytes()
               installed = released + b"\n# Previous release\n"
@@ -81,6 +88,8 @@ jobs:
               receipt = workspace / "template-state.md"
               receipt.write_bytes(receipt.read_bytes().replace(sha256(released).hexdigest().encode(),
                                                                sha256(installed).hexdigest().encode()))
+              entry = f"{sha256(prior_rules).hexdigest()}  .gitignore\n".encode()
+              receipt.write_bytes(receipt.read_bytes().replace(b"\n```\n", b"\n" + entry + b"```\n"))
               rules = workspace / "AGENTS.md"
               rules.write_bytes(rules.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
               entry = project / ".agents/skills/harness-import-memory/SKILL.md"
@@ -93,21 +102,26 @@ jobs:
                   path.parent.mkdir(parents=True)
                   path.write_bytes(data)
               protected = {path: path.read_bytes() for path in (
-                  readme, project / ".git/index", project / ".codex/hooks.json", workspace / "config.yml",
+                  readme, host_ignore, project / ".git/index", project / ".codex/hooks.json", workspace / "config.yml",
                   *(workspace / "users").rglob("*.md"), *(workspace / ".harness/profiles").rglob("*.md"), artifact,
               )}
               state = workspace / ".harness"
               preview = run(*update, "--check", capture_output=True)
-              assert b"Would update:" in preview.stdout
+              assert b"Would update:" in preview.stdout and b"Would remove:" in preview.stdout
+              assert legacy_ignore.read_bytes() == prior_rules
               assert runtime.read_bytes() == installed and not (state / "update.lock").exists()
               assert not entry.exists() and not (state / "updates").exists()
               run(*update)
+              assert not legacy_ignore.exists()
               assert runtime.read_bytes() == released and entry.is_file()
               assert b"<!-- role -->\r\nWindows test assistant\r\n<!-- /role -->" in rules.read_bytes()
               archives = state / "updates"
               backup, = archives.rglob("*.zip")
               with ZipFile(backup) as saved:
                   assert saved.read("before/.ai-harness/harness.py") == installed
+                  assert saved.read("before/.ai-harness/.gitignore") == prior_rules
+              paths = (path.relative_to(project) for path in protected if workspace in path.parents)
+              run("git", "add", "--dry-run", "--", *paths)
               assert {path: path.read_bytes() for path in protected} == protected
               run(*update)
               assert list(archives.rglob("*.zip")) == [backup]

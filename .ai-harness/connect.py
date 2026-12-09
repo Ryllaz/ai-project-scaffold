@@ -282,7 +282,10 @@ def connected(project, workspace=None, *, managed_changes=None, planned_links=No
             ensure_directory(path.parent, project, created)
             if is_link(path.parent) or read_file(path) != original:
                 raise ValueError(f"Configuration changed during setup: {path}. Run setup again.")
-            write_file(path, updated)
+            if updated is None:
+                path.unlink()
+            else:
+                write_file(path, updated)
             applied.append((path, original, updated))
         for link, target in planned_links:
             ensure_directory(link.parent, project, created)

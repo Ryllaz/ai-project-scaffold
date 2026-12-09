@@ -19,7 +19,7 @@ from harness import locked
 SOURCE = Path(__file__).resolve().parent
 RECEIPT = "template-state.md"
 PROGRAMS = ("init.py", "connect.py", "harness.py", "hooks.py", "update.py",
-            "GUIDE.md", ".gitignore", "config.example.yml", "legacy-hashes.md")
+            "GUIDE.md", "config.example.yml", "legacy-hashes.md")
 
 
 def managed_files():
@@ -74,6 +74,15 @@ def plan_update(workspace):
     recorded = read_file(receipt_path)
     known = fingerprints(recorded if recorded is not None else upstream[Path("legacy-hashes.md")])
     changes, conflicts, kept = [], [], []
+    legacy_ignore = Path(".gitignore")
+    ignore_path = workspace / legacy_ignore
+    if legacy_ignore in known and not is_link(ignore_path) and ignore_path.is_file():
+        original = ignore_path.read_bytes()
+        baseline = known[legacy_ignore]
+        if {sha256(original).hexdigest(), sha256(original.replace(b"\r\n", b"\n")).hexdigest()} & baseline:
+            changes.append((ignore_path, original, None))
+        else:
+            kept.append(legacy_ignore)
     old_hooks = {}
     new_hooks = {}
     for relative, remote in upstream.items():
@@ -186,8 +195,12 @@ def main():
         links = missing_skill_links(project)
         for path in kept:
             print(f"Keeping local edits: .ai-harness/{path}")
-        for path, _, _ in changes:
-            print(f"{'Would update' if args.check else 'Planned'}: {path.relative_to(project)}")
+        for path, _, updated in changes:
+            if updated is None:
+                action = "Would remove" if args.check else "Planned removal"
+            else:
+                action = "Would update" if args.check else "Planned"
+            print(f"{action}: {path.relative_to(project)}")
         for link, _ in links:
             print(f"Register skill: {link.relative_to(project)}")
         if args.check:
