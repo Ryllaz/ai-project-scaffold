@@ -116,8 +116,9 @@ jobs:
               fresh.mkdir()
               assert subprocess.run(update, cwd=fresh, stdin=subprocess.DEVNULL).returncode != 0
               assert not list(fresh.iterdir())
-              subprocess.run(cmd, cwd=fresh, input="Привіт, асистенте!\n".encode(), check=True)
-              assert "Привіт, асистенте!" in (fresh / ".ai-harness/AGENTS.md").read_text(encoding="utf-8")
+              role = "Help with café menus and résumé writing."
+              subprocess.run(cmd, cwd=fresh, input=f"{role}\n".encode("utf-8"), check=True)
+              assert role in (fresh / ".ai-harness/AGENTS.md").read_text(encoding="utf-8")
               occupied = Path(temp) / "occupied"
               (occupied / ".ai-harness").mkdir(parents=True)
               assert subprocess.run(cmd, cwd=occupied, stdin=subprocess.DEVNULL).returncode != 0

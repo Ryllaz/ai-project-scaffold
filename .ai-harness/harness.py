@@ -171,7 +171,8 @@ def remember(user, file, body, title=None, origin="requested"):
 
 def capture_requested_memory(user, file, message):
     # Unambiguous shortcuts also work when the model has no tools or is offline.
-    match = re.match(r"^(?:/remember\s+|(?:remember|запам[’'ʼ]ятай)\s*:\s*)(.+)$",
+    ukrainian_remember = r"\u0437\u0430\u043f\u0430\u043c[’'ʼ]\u044f\u0442\u0430\u0439"
+    match = re.match(rf"^(?:/remember\s+|(?:remember|{ukrainian_remember})\s*:\s*)(.+)$",
                      message.strip(), flags=re.IGNORECASE | re.DOTALL)
     if match and match[1].strip():
         remember(user, file, match[1])
