@@ -12,7 +12,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - name: Install and reconnect through cmd.exe in an existing project
+      - name: Install, reconnect, and update through cmd.exe
         shell: python
         env:
           AI_HARNESS_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -20,9 +20,11 @@ jobs:
           import json
           import os
           import subprocess
+          from hashlib import sha256
           from pathlib import Path
           from tempfile import TemporaryDirectory
           from urllib.request import urlretrieve
+          from zipfile import ZipFile
 
           revision = os.environ["AI_HARNESS_REVISION"]
           repo = os.environ["GITHUB_REPOSITORY"]
@@ -68,8 +70,52 @@ jobs:
                   subprocess.run(command, cwd=nested, shell=True, input=json.dumps(payload).encode(), check=True)
               assert len(list((project / ".ai-harness/users").glob("*/sessions/*/*.md"))) == 4
 
+              updater = Path(temp) / "update harness.cmd"
+              urlretrieve(f"https://raw.githubusercontent.com/{repo}/{revision}/update.cmd", updater)
+              update = ("cmd.exe", "/d", "/c", "call", str(updater))
+              workspace = project / ".ai-harness"
+              runtime = workspace / "harness.py"
+              released = runtime.read_bytes()
+              installed = released + b"\n# Previous release\n"
+              runtime.write_bytes(installed)
+              receipt = workspace / "template-state.md"
+              receipt.write_bytes(receipt.read_bytes().replace(sha256(released).hexdigest().encode(),
+                                                               sha256(installed).hexdigest().encode()))
+              rules = workspace / "AGENTS.md"
+              rules.write_bytes(rules.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+              entry = project / ".agents/skills/harness-import-memory/SKILL.md"
+              entry.unlink()
+              entry.parent.rmdir()
+              user = next(path for path in (workspace / "users").iterdir() if path.name.startswith("Alex-"))
+              memory = user / "memory/2026-01-01/2026-01-01T12-00-00Z_note.md"
+              artifact = user / "artifacts/2026-01-01/2026-01-01T12-00-00Z_data.bin"
+              for path, data in ((memory, b"# Private memory"), (artifact, bytes(range(256)))):
+                  path.parent.mkdir(parents=True)
+                  path.write_bytes(data)
+              protected = {path: path.read_bytes() for path in (
+                  readme, project / ".git/index", project / ".codex/hooks.json", workspace / "config.yml",
+                  *(workspace / "users").rglob("*.md"), *(workspace / ".harness/profiles").rglob("*.md"), artifact,
+              )}
+              state = workspace / ".harness"
+              preview = run(*update, "--check", capture_output=True)
+              assert b"Would update:" in preview.stdout
+              assert runtime.read_bytes() == installed and not (state / "update.lock").exists()
+              assert not entry.exists() and not (state / "updates").exists()
+              run(*update)
+              assert runtime.read_bytes() == released and entry.is_file()
+              assert b"<!-- role -->\r\nWindows test assistant\r\n<!-- /role -->" in rules.read_bytes()
+              archives = state / "updates"
+              backup, = archives.rglob("*.zip")
+              with ZipFile(backup) as saved:
+                  assert saved.read("before/.ai-harness/harness.py") == installed
+              assert {path: path.read_bytes() for path in protected} == protected
+              run(*update)
+              assert list(archives.rglob("*.zip")) == [backup]
+
               fresh = Path(temp) / "fresh project"
               fresh.mkdir()
+              assert subprocess.run(update, cwd=fresh, stdin=subprocess.DEVNULL).returncode != 0
+              assert not list(fresh.iterdir())
               subprocess.run(cmd, cwd=fresh, input="Привіт, асистенте!\n".encode(), check=True)
               assert "Привіт, асистенте!" in (fresh / ".ai-harness/AGENTS.md").read_text(encoding="utf-8")
               occupied = Path(temp) / "occupied"

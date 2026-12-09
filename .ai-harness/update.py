@@ -1,5 +1,6 @@
 """Apply an upstream workspace snapshot to an installed project."""
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -11,7 +12,9 @@ import tempfile
 import zipfile
 
 sys.dont_write_bytecode = True
-from connect import CLIENTS, SKILL_FILES, connected, ensure_directory, missing_skill_links, project_changes, read_file
+from connect import (CLIENTS, SKILL_FILES, connected, ensure_directory, is_link, missing_skill_links,
+                     project_changes, read_file, windows_skill_changes)
+from harness import locked
 
 SOURCE = Path(__file__).resolve().parent
 RECEIPT = "template-state.md"
@@ -77,25 +80,27 @@ def plan_update(workspace):
         path = workspace / relative
         for name in relative.parents:
             parent = workspace / name
-            if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
+            if is_link(parent) or (parent.exists() and not parent.is_dir()):
                 raise ValueError(f"Expected a directory inside the workspace: {parent}")
         local = read_file(path)
         new_hash = fingerprint(relative, remote)
         base = known.get(relative, set())
         updated = remote
         if local is not None:
-            local_hash = fingerprint(relative, local)
+            baseline = fingerprint(relative, local) in base
             if relative == Path("AGENTS.md"):
                 prefix, _, suffix = role_parts(remote)
                 updated = prefix + role_parts(local)[1] + suffix
-            if local != updated and local_hash not in base:
+                # Older Windows installers wrote shared instructions with CRLF.
+                baseline |= fingerprint(relative, local.replace(b"\r\n", b"\n")) in base
+            if local != updated and not baseline:
                 if ((new_hash in base and (recorded is not None or len(base) == 1))
                         or (relative == Path("AGENTS.md") and local.startswith(updated))):
                     updated = local
                     kept.append(relative)
                 else:
                     conflicts.append(relative)
-            if relative.parent == Path("templates") and local != updated and local_hash in base:
+            if relative.parent == Path("templates") and local != updated and baseline:
                 old_hooks[relative.stem] = json.loads(local)
         if relative.parent == Path("templates"):
             new_hooks[relative.stem] = json.loads(updated)
@@ -115,9 +120,10 @@ def backup(project, changes, links):
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%S.%fZ")
     folder = project / ".ai-harness/.harness/updates" / stamp[:10]
     ensure_directory(folder, project, [])
-    with tempfile.NamedTemporaryFile(prefix=stamp + "_", suffix=".zip", dir=folder, delete=False) as file:
-        archive = Path(file.name)
-        try:
+    file = tempfile.NamedTemporaryFile(prefix=stamp + "_", suffix=".zip", dir=folder, delete=False)
+    archive = Path(file.name)
+    try:
+        with file:
             with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as output:
                 new = [link.relative_to(project) for link, _ in links]
                 for path, original, _ in changes:
@@ -125,36 +131,58 @@ def backup(project, changes, links):
                     if original is None:
                         new.append(relative)
                     else:
-                        entry = zipfile.ZipInfo.from_file(path, arcname=f"before/{relative}")
+                        entry = zipfile.ZipInfo.from_file(path, arcname=f"before/{relative.as_posix()}")
                         output.writestr(entry, original, zipfile.ZIP_DEFLATED)
                 inventory = "# Paths introduced by this update\n\n" + "".join(f"- `{p}`\n" for p in new)
                 output.writestr("added-paths.md", inventory)
             file.flush()
             os.fsync(file.fileno())
-        except BaseException:
-            archive.unlink(missing_ok=True)
-            raise
+    except BaseException:
+        archive.unlink(missing_ok=True)
+        raise
     return archive.relative_to(project)
 
 
-def main():
+@contextmanager
+def update_lock(project, workspace, preview):
+    if os.name == "nt":
+        if preview:
+            yield
+            return
+        state = workspace / ".harness"
+        ensure_directory(state, project, [])
+        path = state / "update.lock"
+        if is_link(path):
+            raise ValueError(f"Expected a regular lock file at {path}")
+        with locked(path, "a+b"):
+            yield
+        return
+
     import fcntl
 
+    lock = os.open(workspace, os.O_RDONLY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(lock)
+
+
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="preview changes without writing to the project")
     args = parser.parse_args()
     project = Path.cwd()
     workspace = project / ".ai-harness"
     if workspace == SOURCE:
-        parser.error("Use update.sh to download the upstream snapshot.")
-    if workspace.is_symlink() or not workspace.is_dir() or not all(
+        parser.error("Use update.cmd or update.sh to download the upstream snapshot.")
+    if is_link(workspace) or not workspace.is_dir() or not all(
             read_file(workspace / name) is not None for name in ("init.py", "hooks.py", "harness.py", "AGENTS.md")):
         parser.error("Run from the root of an installed harness project.")
-    lock = os.open(workspace, os.O_RDONLY)
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with update_lock(project, workspace, args.check):
         changes, kept, old_hooks, new_hooks = plan_update(workspace)
         changes = project_changes(project, old_hooks, new_hooks) + changes
+        changes += windows_skill_changes(project, workspace)
         links = missing_skill_links(project)
         for path in kept:
             print(f"Keeping local edits: .ai-harness/{path}")
@@ -170,8 +198,6 @@ def main():
             with connected(project, managed_changes=changes, planned_links=links):
                 pass
         print("Harness is up to date.")
-    finally:
-        os.close(lock)
 
 
 if __name__ == "__main__":

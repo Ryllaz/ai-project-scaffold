@@ -56,6 +56,8 @@ class InstallTest(unittest.TestCase):
 
     def test_update_preserves_data_and_is_repeatable(self):
         self.assertEqual(self.install().returncode, 0)
+        rules_path = self.workspace / "AGENTS.md"
+        rules_path.write_bytes(rules_path.read_bytes().replace(b"\n", b"\r\n"))
         source = self.newer_archive()
         protected = {}
         for name in (".ai-harness/users/A/sessions/a.md", ".ai-harness/users/B/memory/b.md",
@@ -84,6 +86,7 @@ class InstallTest(unittest.TestCase):
         self.assertEqual((self.workspace / "harness.py").read_bytes(), (source / "harness.py").read_bytes())
         rules = (self.workspace / "AGENTS.md").read_text()
         self.assertIn("Music archivist", rules)
+        self.assertIn(b"<!-- role -->\r\nMusic archivist\r\n<!-- /role -->", rules_path.read_bytes())
         self.assertIn("# Next release", rules)
         expected = json.loads((source / "templates/codex.json").read_text())["hooks"]["Stop"]
         self.assertEqual(json.loads(settings.read_text())["hooks"]["Stop"], [custom, *expected])

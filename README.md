@@ -24,10 +24,16 @@ python3 .ai-harness/harness.py chat --title "Project planning" -- codex exec --s
 
 ## Update
 
-On macOS or Linux, run between agent turns. To preview changes first, append `-- --check` to this command:
+Run from the project root between agent turns. On macOS or Linux, append `-- --check` to preview:
 
 ```sh
 updater=$(curl -fsSL https://raw.githubusercontent.com/Ryllaz/ai-project-scaffold/main/update.sh) && sh -c "$updater"
+```
+
+In Windows Command Prompt, append `--check` to preview:
+
+```bat
+curl.exe -fsSL "https://raw.githubusercontent.com/Ryllaz/ai-project-scaffold/main/update.cmd" -o "%TEMP%\ai-harness-update.cmd" && "%TEMP%\ai-harness-update.cmd"
 ```
 
 Updates preserve the role, local settings, and user data. Conflicting edits stop the update. Before applying changes, the updater prints the path to its recovery ZIP.
@@ -37,7 +43,7 @@ Updates preserve the role, local settings, and user data. Conflicting edits stop
 ```text
 .
 ├── install.sh / install.cmd  # Install on Unix or Windows
-├── update.sh                # Update on macOS or Linux
+├── update.sh / update.cmd   # Update on Unix or Windows
 ├── init.py / harness.py    # Run setup or the CLI from this checkout
 └── .ai-harness/
     ├── AGENTS.md           # Assistant role and shared instructions

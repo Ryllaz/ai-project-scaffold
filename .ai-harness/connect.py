@@ -217,28 +217,34 @@ def installation_changes(project, workspace):
     if original != updated:
         changes.append((rules, original, updated))
 
-    if os.name == "nt":
-        # Directory symlinks require a privilege many Windows users do not have.
-        # Keep discovery metadata in the native entry and instructions in one place.
-        for client in (".agents", ".claude"):
-            directory = project / client / "skills"
-            for parent in (directory.parent, directory):
-                if is_link(parent) or (parent.exists() and not parent.is_dir()):
-                    raise ValueError(f"Expected a project directory at {parent}")
-            for skill in SKILLS:
-                folder = directory / skill
-                if folder.exists() or is_link(folder):
-                    continue
-                relative = Path("skills") / skill / "SKILL.md"
-                definition = workspace / relative
-                if not definition.exists():
-                    definition = TEMPLATES.parent / relative
-                header, separator, _ = definition.read_text(encoding="utf-8").partition("\n---\n")
-                if not separator:
-                    raise ValueError(f"Missing skill metadata: {definition}")
-                target = f"../../../.ai-harness/skills/{skill}/SKILL.md"
-                pointer = f"{header}{separator}\nRead and follow [the skill instructions]({target}).\n"
-                changes.append((folder / "SKILL.md", None, pointer.encode()))
+    return changes + windows_skill_changes(project, workspace)
+
+
+def windows_skill_changes(project, workspace):
+    if os.name != "nt":
+        return []
+    # Directory symlinks require a privilege many Windows users do not have.
+    # Keep discovery metadata in the native entry and instructions in one place.
+    changes = []
+    for client in (".agents", ".claude"):
+        directory = project / client / "skills"
+        for parent in (directory.parent, directory):
+            if is_link(parent) or (parent.exists() and not parent.is_dir()):
+                raise ValueError(f"Expected a project directory at {parent}")
+        for skill in SKILLS:
+            folder = directory / skill
+            if folder.exists() or is_link(folder):
+                continue
+            relative = Path("skills") / skill / "SKILL.md"
+            definition = workspace / relative
+            if not definition.exists():
+                definition = TEMPLATES.parent / relative
+            header, separator, _ = definition.read_text(encoding="utf-8").partition("\n---\n")
+            if not separator:
+                raise ValueError(f"Missing skill metadata: {definition}")
+            target = f"../../../.ai-harness/skills/{skill}/SKILL.md"
+            pointer = f"{header}{separator}\nRead and follow [the skill instructions]({target}).\n"
+            changes.append((folder / "SKILL.md", None, pointer.encode()))
     return changes
 
 
