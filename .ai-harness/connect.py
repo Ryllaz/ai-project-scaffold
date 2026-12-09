@@ -100,17 +100,45 @@ def covers(entry, required):
     return all(entry.get(key) == value for key, value in required.items())
 
 
+def is_link(path):
+    if path.is_symlink():
+        return True
+    if os.name == "nt":
+        try:
+            return path.lstat().st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+        except FileNotFoundError:
+            pass
+    return False
+
+
 def read_file(path):
-    if path.is_symlink() or (path.exists() and not path.is_file()):
+    if is_link(path) or (path.exists() and not path.is_file()):
         raise ValueError(f"Expected a regular file at {path}")
     return path.read_bytes() if path.exists() else None
+
+
+def windows_hooks(client):
+    # Clients may launch hooks from a nested working directory. Use Python syntax
+    # accepted by both cmd.exe and Git Bash, keeping the project path relocatable.
+    command = (
+        'python -X utf8 -B -c "import pathlib,runpy,sys; p=pathlib.Path.cwd(); '
+        "h=next(d/'.ai-harness' for d in (p,*p.parents) if (d/'.ai-harness/hooks.py').is_file()); "
+        "sys.path.insert(0,str(h)); runpy.run_module('hooks',run_name='__main__')"
+        f'" {client}'
+    )
+    entry = {"command": command} if client == "cursor" else {"hooks": [{"type": "command", "command": command}]}
+    _, before, after, _ = CLIENTS[client]
+    result = {"hooks": {before: [entry], after: [entry]}}
+    if client == "cursor":
+        result["version"] = 1
+    return result
 
 
 def project_changes(project, old_hooks=None, new_hooks=None):
     changes = []
 
     def plan(path, transform):
-        if path.parent.is_symlink() or (path.parent.exists() and not path.parent.is_dir()):
+        if is_link(path.parent) or (path.parent.exists() and not path.parent.is_dir()):
             raise ValueError(f"Expected a project directory at {path.parent}")
         original = read_file(path)
         try:
@@ -135,29 +163,34 @@ def project_changes(project, old_hooks=None, new_hooks=None):
     for client, (location, *_) in CLIENTS.items():
         template = (new_hooks[client] if new_hooks is not None else
                     json.loads((TEMPLATES / f"{client}.json").read_text(encoding="utf-8")))
-        plan(project / location, lambda old: hook_config(old, template, (old_hooks or {}).get(client)))
+        previous = (old_hooks or {}).get(client)
+        if os.name == "nt":
+            previous, template = template, windows_hooks(client)
+        elif previous is None:
+            previous = windows_hooks(client)
+        plan(project / location, lambda old: hook_config(old, template, previous))
     return changes
 
 
 def write_file(path, content):
     mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else None
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
-        pending = Path(file.name)
-        try:
+    file = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    pending = Path(file.name)
+    try:
+        with file:
             file.write(content)
-            file.flush()
-            if mode is not None:
-                os.fchmod(file.fileno(), mode)
-            pending.replace(path)
-        finally:
-            pending.unlink(missing_ok=True)
+        if mode is not None:
+            pending.chmod(mode)
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
 
 
 def ensure_directory(path, project, created):
     if path == project:
         return
     ensure_directory(path.parent, project, created)
-    if path.is_symlink() or (path.exists() and not path.is_dir()):
+    if is_link(path) or (path.exists() and not path.is_dir()):
         raise ValueError(f"Expected a project directory at {path}")
     if not path.exists():
         path.mkdir()
@@ -166,11 +199,11 @@ def ensure_directory(path, project, created):
 
 def installation_changes(project, workspace):
     changes = project_changes(project)
-    if workspace.is_symlink():
+    if is_link(workspace):
         raise ValueError(f"Expected a workspace directory at {workspace}")
     for relative in SKILL_FILES:
         path = workspace / "skills" / relative
-        if (workspace / "skills").is_symlink() or path.parent.is_symlink():
+        if is_link(workspace / "skills") or is_link(path.parent):
             raise ValueError(f"Expected a skill directory inside {workspace}: {path.parent}")
         if read_file(path) is None:
             content = (TEMPLATES.parent / "skills" / relative).read_bytes()
@@ -184,15 +217,45 @@ def installation_changes(project, workspace):
     if original != updated:
         changes.append((rules, original, updated))
 
+    return changes + windows_skill_changes(project, workspace)
+
+
+def windows_skill_changes(project, workspace):
+    if os.name != "nt":
+        return []
+    # Directory symlinks require a privilege many Windows users do not have.
+    # Keep discovery metadata in the native entry and instructions in one place.
+    changes = []
+    for client in (".agents", ".claude"):
+        directory = project / client / "skills"
+        for parent in (directory.parent, directory):
+            if is_link(parent) or (parent.exists() and not parent.is_dir()):
+                raise ValueError(f"Expected a project directory at {parent}")
+        for skill in SKILLS:
+            folder = directory / skill
+            if folder.exists() or is_link(folder):
+                continue
+            relative = Path("skills") / skill / "SKILL.md"
+            definition = workspace / relative
+            if not definition.exists():
+                definition = TEMPLATES.parent / relative
+            header, separator, _ = definition.read_text(encoding="utf-8").partition("\n---\n")
+            if not separator:
+                raise ValueError(f"Missing skill metadata: {definition}")
+            target = f"../../../.ai-harness/skills/{skill}/SKILL.md"
+            pointer = f"{header}{separator}\nRead and follow [the skill instructions]({target}).\n"
+            changes.append((folder / "SKILL.md", None, pointer.encode()))
     return changes
 
 
 def missing_skill_links(project):
+    if os.name == "nt":
+        return []
     links = []
     for client_dir in (".agents", ".claude"):
         folder = project / client_dir / "skills"
         for parent in (folder.parent, folder):
-            if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
+            if is_link(parent) or (parent.exists() and not parent.is_dir()):
                 raise ValueError(f"Expected a project directory at {parent}")
         for name in SKILLS:
             link = folder / name
@@ -217,9 +280,12 @@ def connected(project, workspace=None, *, managed_changes=None, planned_links=No
     try:
         for path, original, updated in changes:
             ensure_directory(path.parent, project, created)
-            if path.parent.is_symlink() or read_file(path) != original:
+            if is_link(path.parent) or read_file(path) != original:
                 raise ValueError(f"Configuration changed during setup: {path}. Run setup again.")
-            write_file(path, updated)
+            if updated is None:
+                path.unlink()
+            else:
+                write_file(path, updated)
             applied.append((path, original, updated))
         for link, target in planned_links:
             ensure_directory(link.parent, project, created)
@@ -245,7 +311,8 @@ def connected(project, workspace=None, *, managed_changes=None, planned_links=No
 if __name__ == "__main__":
     project = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     try:
-        if not (project / ".ai-harness/hooks.py").is_file() or not (project / ".ai-harness/AGENTS.md").is_file():
+        workspace = project / ".ai-harness"
+        if is_link(workspace) or not all((workspace / name).is_file() for name in ("init.py", "hooks.py", "AGENTS.md")):
             raise ValueError(f"Install .ai-harness in {project} first.")
         with connected(project):
             print(f"Connected project clients: {project}")

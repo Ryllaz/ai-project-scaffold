@@ -1,10 +1,11 @@
-/users/*
-!/users/_template/
-/users/_template/*/*
-!/users/_template/*/.gitkeep
-/.harness/*
-!/.harness/profiles/
-/.harness/profiles/*
-!/.harness/profiles/.gitkeep
+# Generated data in this template checkout.
+/.ai-harness/config.yml
+/.ai-harness/users/*
+!/.ai-harness/users/_template/
+/.ai-harness/users/_template/*/*
+!/.ai-harness/users/_template/*/.gitkeep
+/.ai-harness/.harness/*
+!/.ai-harness/.harness/profiles/
+/.ai-harness/.harness/profiles/*
+!/.ai-harness/.harness/profiles/.gitkeep
 __pycache__/
-/config.yml

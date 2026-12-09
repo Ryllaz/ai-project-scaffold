@@ -1,3 +1,4 @@
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -23,8 +24,9 @@ class InstallTest(unittest.TestCase):
         self.archive = root / "template.tar.gz"
         with tarfile.open(self.archive, "w:gz") as archive:
             for name in ("update.py", "legacy-hashes.md", "init.py", "templates", "skills", "connect.py", "hooks.py", "harness.py", "AGENTS.md", "CLAUDE.md", "GEMINI.md", "GUIDE.md",
-                         ".gitignore", "config.example.yml"):
+                         "config.example.yml"):
                 archive.add(ROOT / name, arcname=f"scaffold-main/.ai-harness/{name}")
+            archive.add(ROOT.parent / ".gitignore", arcname="scaffold-main/.gitignore")
             archive.add(ROOT.parent / "README.md", arcname="scaffold-main/README.md")
         curl = root / "curl"
         curl.write_text('#!/bin/sh\ncp "$TEST_ARCHIVE" "$4"\n', encoding="utf-8")
@@ -54,8 +56,21 @@ class InstallTest(unittest.TestCase):
             archive.add(source.parent, arcname="scaffold-main")
         return source
 
+    def seed_legacy_ignore(self, extra=b""):
+        rules = b"/config.yml\n/users/*\n/.harness/*\n"
+        path = self.workspace / ".gitignore"
+        path.write_bytes(rules.replace(b"\n", b"\r\n") + extra)
+        receipt = self.workspace / "template-state.md"
+        entry = f"{sha256(rules).hexdigest()}  .gitignore\n".encode()
+        receipt.write_bytes(receipt.read_bytes().replace(b"\n```\n", b"\n" + entry + b"```\n"))
+        return path
+
     def test_update_preserves_data_and_is_repeatable(self):
         self.assertEqual(self.install().returncode, 0)
+        ignore = self.seed_legacy_ignore()
+        original_ignore = ignore.read_bytes()
+        rules_path = self.workspace / "AGENTS.md"
+        rules_path.write_bytes(rules_path.read_bytes().replace(b"\n", b"\r\n"))
         source = self.newer_archive()
         protected = {}
         for name in (".ai-harness/users/A/sessions/a.md", ".ai-harness/users/B/memory/b.md",
@@ -77,13 +92,17 @@ class InstallTest(unittest.TestCase):
         preview = self.update("--check")
         self.assertEqual(preview.returncode, 0, preview.stderr)
         self.assertIn("Would update: .ai-harness/harness.py", preview.stdout)
+        self.assertIn("Would remove: .ai-harness/.gitignore", preview.stdout)
+        self.assertEqual(ignore.read_bytes(), original_ignore)
         self.assertEqual((self.workspace / "harness.py").read_bytes(), original)
         self.assertFalse((self.workspace / ".harness/updates").exists())
         applied = self.update()
         self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertFalse(ignore.exists())
         self.assertEqual((self.workspace / "harness.py").read_bytes(), (source / "harness.py").read_bytes())
         rules = (self.workspace / "AGENTS.md").read_text()
         self.assertIn("Music archivist", rules)
+        self.assertIn(b"<!-- role -->\r\nMusic archivist\r\n<!-- /role -->", rules_path.read_bytes())
         self.assertIn("# Next release", rules)
         expected = json.loads((source / "templates/codex.json").read_text())["hooks"]["Stop"]
         self.assertEqual(json.loads(settings.read_text())["hooks"]["Stop"], [custom, *expected])
@@ -93,11 +112,22 @@ class InstallTest(unittest.TestCase):
         archive, = backups.rglob("*.zip")
         with zipfile.ZipFile(archive) as saved:
             self.assertEqual(saved.read("before/.ai-harness/harness.py"), original)
+            self.assertEqual(saved.read("before/.ai-harness/.gitignore"), original_ignore)
             self.assertNotIn("before/.ai-harness/config.yml", saved.namelist())
         again = self.update()
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertNotIn("Planned:", again.stdout)
+        self.assertFalse(ignore.exists())
         self.assertEqual(list(backups.rglob("*.zip")), [archive])
+
+    def test_update_keeps_custom_ignore_rules(self):
+        self.assertEqual(self.install().returncode, 0)
+        ignore = self.seed_legacy_ignore(extra=b"/personal/\n")
+        original = ignore.read_bytes()
+        applied = self.update()
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertIn("Keeping local edits: .ai-harness/.gitignore", applied.stdout)
+        self.assertEqual(ignore.read_bytes(), original)
 
     def test_update_conflict_keeps_original_workspace(self):
         self.assertEqual(self.install().returncode, 0)
@@ -113,6 +143,7 @@ class InstallTest(unittest.TestCase):
 
     def test_failed_write_rolls_back_runtime_and_client_changes(self):
         self.assertEqual(self.install().returncode, 0)
+        ignore = self.seed_legacy_ignore()
         source = self.newer_archive()
         baseline = {p: p.read_bytes() for p in self.project.rglob("*") if p.is_file()}
         script = """
@@ -135,6 +166,7 @@ update.main()
         for path, content in baseline.items():
             self.assertEqual(path.read_bytes(), content)
         self.assertEqual(self.update().returncode, 0)
+        self.assertFalse(ignore.exists())
 
     def test_update_requires_an_installation(self):
         self.assertNotEqual(self.update().returncode, 0)
@@ -147,7 +179,8 @@ update.main()
         for name in ("AGENTS.md", "CLAUDE.md", "GEMINI.md"):
             self.assertIn("./.ai-harness/AGENTS.md", (self.project / name).read_text())
         self.assertFalse((self.workspace / "README.md").exists())
-        self.assertTrue((self.workspace / ".gitignore").is_file())
+        self.assertFalse((self.project / ".gitignore").exists())
+        self.assertFalse((self.workspace / ".gitignore").exists())
         self.assertTrue((self.project / ".codex/hooks.json").is_file())
         self.assertIn("Music archivist", (self.workspace / "AGENTS.md").read_text())
         self.assertEqual((self.workspace / "config.yml").read_bytes(),

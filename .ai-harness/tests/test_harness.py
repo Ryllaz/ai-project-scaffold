@@ -144,7 +144,7 @@ class HarnessTest(unittest.TestCase):
         clone.mkdir(parents=True)
         shutil.copytree(ROOT / "templates", clone / "templates")
         shutil.copytree(ROOT / "skills", clone / "skills")
-        for name in ("update.py", "legacy-hashes.md", "init.py", "connect.py", "harness.py", "hooks.py", "GUIDE.md", ".gitignore", "AGENTS.md",
+        for name in ("update.py", "legacy-hashes.md", "init.py", "connect.py", "harness.py", "hooks.py", "GUIDE.md", "AGENTS.md",
                      "GEMINI.md", "CLAUDE.md", "config.example.yml"):
             shutil.copy2(ROOT / name, clone / name, follow_symlinks=False)
         # Recreate both entry points produced by previous scaffold versions.

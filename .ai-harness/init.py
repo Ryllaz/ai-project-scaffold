@@ -65,7 +65,7 @@ def main():
         draft = Path(staging) / "assistant"
         draft.mkdir()
         staged_rules = draft / "AGENTS.md"
-        staged_rules.write_text(rules, encoding="utf-8")
+        staged_rules.write_bytes(rules.encode("utf-8"))
         if target == SOURCE:
             install_agent_pointers(target, Path(staging))
             with connected(project):

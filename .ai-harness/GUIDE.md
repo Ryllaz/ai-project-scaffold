@@ -6,7 +6,7 @@ To change the assistant's role and specialty, run `python3 init.py` here. For un
 
 ## Local preferences
 
-Edit `config.yml` in the workspace root. Setup creates it from [config.example.yml](config.example.yml) on first use and preserves your edits on later runs. Each new workspace starts from the example. Git ignores the local copy.
+Edit `config.yml` in the workspace root. Setup creates it from [config.example.yml](config.example.yml) on first use and preserves your edits on later runs. Each new workspace starts from the example. Installed projects can track `config.yml` and other workspace data with their own Git rules.
 
 ```yaml
 language: uk
@@ -58,7 +58,7 @@ Each import creates one session and prints its ID. Add later attachments with `a
 
 ## Long-term memory
 
-Ask naturally in your own language, for example “Remember that my reports use metric units.” The agent saves an explicit request and can also select confirmed preferences and project decisions that are useful beyond the current turn. An explicit `Remember: …` or `/remember …` message is saved directly when the harness receives the user message. Native hooks and managed chat also recognize the Ukrainian “Запам’ятай: …” form.
+Ask naturally in your own language, for example “Remember that my reports use metric units.” The agent saves an explicit request and can also select confirmed preferences and project decisions that are useful beyond the current turn. Native hooks and managed chat save messages that begin with `Remember:`, its Ukrainian equivalent, or `/remember` as soon as they receive them.
 
 Each note is a UTF-8 Markdown file in `users/<user>/memory/YYYY-MM-DD/`. It contains the full note, its origin (`requested` or `inferred`), and a relative link to the source session. A named topic can be corrected by saving under the same title. Repeated saves of an identical fact without a title reuse its file.
 
